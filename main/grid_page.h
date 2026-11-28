@@ -1,0 +1,21 @@
+#pragma once
+/* A dashboard page laid out on HA's card grid (ThingPulse board): blocks per item, text growth. */
+#include <stdbool.h>
+#include <stdint.h>
+#include "layout.h"
+
+#if LAYOUT_GRID
+typedef struct { int16_t x1, y1, x2, y2; bool shown; } grid_block_t;
+
+/* Block of every item of page pg (index = item index). Items of cards that are cut off get
+ * shown = false. Items of one card are stacked in its block (item i of n: height/n, the last
+ * takes the remainder). Empty spots take their space but have no items. Returns the number of
+ * cards kept. */
+int grid_page_blocks(const layout_page_t *pg, int screen_w, int screen_h, grid_block_t out[LAYOUT_MAX_ROWS]);
+#endif
+
+/* 0 = today's text size; 1 and 2 = larger steps when the block holds 1.5x / 2x what today's
+ * layout needs (need_w x need_h) */
+int grid_text_step(int block_w, int block_h, int need_w, int need_h);
+/* only digits, space and . , - + % : / (the glyphs of the clock fonts the big steps use) */
+bool grid_text_is_numeric(const char *s);

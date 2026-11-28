@@ -1,0 +1,57 @@
+{
+  "views": [
+    {
+      "path": "main",
+      "type": "sections",
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            { "type": "heading", "heading": "Living", "icon": "mdi:sofa" },
+            { "type": "tile", "entity": "sensor.living_temperature" },
+            { "type": "tile", "entity": "sensor.living_humidity" },
+            { "type": "tile", "entity": "sensor.living_co2", "layout_options": { "grid_columns": 4 } },
+            { "type": "sensor", "graph": "line", "entity": "sensor.living_temperature" },
+            { "type": "entity", "entity": "sensor.outside_temperature" },
+            { "type": "custom:mushroom-template-card", "grid_options": { "columns": 6, "rows": 2 } },
+            { "type": "heading", "heading": "Later" },
+            { "type": "tile", "entity": "sensor.cut_off" }
+          ]
+        },
+        {
+          "type": "grid",
+          "column_span": 2,
+          "cards": [
+            { "type": "heading", "heading": "Wide" },
+            { "type": "tile", "entity": "sensor.wide_a" },
+            {
+              "type": "conditional",
+              "conditions": [{ "entity": "sun.sun", "state": "above_horizon" }],
+              "card": { "type": "tile", "entity": "sensor.wide_b", "grid_options": { "columns": 24 } }
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            { "type": "heading", "heading": "Everything" },
+            { "type": "glance", "entities": ["sensor.g1", "sensor.g2"] },
+            { "type": "entities", "entities": ["sensor.e1", "sensor.e2"] },
+            { "type": "calendar", "entities": ["calendar.family"] },
+            { "type": "weather-forecast", "entity": "weather.home", "show_forecast": true },
+            { "type": "thermostat", "entity": "climate.living" },
+            { "type": "media-control", "entity": "media_player.kitchen" },
+            { "type": "light", "entity": "light.desk" },
+            { "type": "todo-list", "entity": "todo.shopping" },
+            { "type": "picture-entity", "entity": "camera.door" },
+            { "type": "clock", "clock_size": "medium" },
+            { "type": "button", "entity": "switch.fan" },
+            { "type": "history-graph", "entities": ["sensor.power"] },
+            { "type": "statistics-graph", "entities": ["sensor.energy"], "grid_options": { "columns": 12, "rows": 6 } },
+            { "type": "gauge", "entity": "sensor.battery" }
+          ]
+        }
+      ]
+    }
+  ]
+}
