@@ -10,4 +10,5 @@
 #define BSP_HAS_IMU      1              /* QMI8658 */
 #define BSP_PANEL_GAP_X  34             /* the panel's 172 px side sits 34 px into the controller's 240 px RAM */
 #define BSP_PANEL_GAP_Y  0
+#define BSP_HA_STACK     8192            /* the HA task (also rebuilds the UI) */
 #define BSP_BIG_BSS                     /* large static buffers: internal RAM */

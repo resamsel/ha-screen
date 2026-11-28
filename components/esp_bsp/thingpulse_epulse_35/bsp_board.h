@@ -12,6 +12,7 @@
 #define BSP_HAS_IMU      0
 #define BSP_PANEL_GAP_X  0
 #define BSP_PANEL_GAP_Y  0
+#define BSP_HA_STACK     12288            /* the HA task (also rebuilds the UI) */
 #define BSP_BIG_BSS      EXT_RAM_BSS_ATTR   /* large static buffers: PSRAM */
 
 /* pins */

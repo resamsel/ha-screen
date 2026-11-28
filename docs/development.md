@@ -75,13 +75,29 @@ fits a slot), the `cache` and `otadata`. NVS stays where it was, so a board keep
     small, so small stays smaller than medium.
   - `npm lv_font_conv` is not used on purpose; the Pillow script needs no extra download.
 
-## Layout cache in NVS
+## Layout and data cache
 
-The parsed `ha_layout_t` is stored as one blob in NVS namespace `layout`, under a versioned
-key (currently `v6` in `main/layout_store.c`). **Bump the key whenever `ha_layout_t` or
-`layout_item_t` changes**, and add the old key to the erase list: an old blob with a
-different size is otherwise read as garbage, and stale blobs fill the NVS partition so the
-save fails.
+The parsed `ha_layout_t` and the last card data are kept in the `cache` partition
+(`main/cache_store.c`): two areas (layout, data) of two slots each, the newest valid slot wins.
+The layout blob is tagged with `VERSION` in `main/layout_store.c`. **Bump it whenever
+`ha_layout_t` or `layout_item_t` changes**; a blob of another size is rejected anyway.
+
+Slot sizes per board (`cache_store.h`): Waveshare 2 x 16 KB layout + 2 x 64 KB data in its
+192 KB `cache`; ThingPulse 2 x 64 KB + 2 x 96 KB in a 320 KB `cache` (`partitions.thingpulse.csv`,
+OTA slots 2.625 MB each). A static assert in `layout_store.c` fails the build when the
+layout outgrows its slot.
+
+## ThingPulse memory
+
+The ESP32 has ~250 KB internal RAM for everything. What keeps it working
+(`sdkconfig.defaults.esp32`, `bsp_board.h`):
+- Big static arrays (`ha_layout_t` copies, per-item tables) are `BSP_BIG_BSS` = PSRAM.
+- `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0`: every `malloc` (LVGL objects too) may come from
+  PSRAM; with the default 4 KB all LVGL objects took internal RAM and the WebSocket task
+  could no longer get a stack.
+- Wi-Fi code runs from flash (`CONFIG_ESP_WIFI_IRAM_OPT=n`, IRAM was 844 bytes short), fewer
+  static Wi-Fi RX buffers, TLS buffers in PSRAM.
+- The board logs `internal heap free N, largest M` when Wi-Fi comes up (~69 KB / 40 KB).
 
 `layout_sanitize` must not change fields that go into the hash, or the cached layout never
 matches the fetched one and the UI rebuilds every minute.
