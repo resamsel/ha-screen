@@ -253,6 +253,22 @@ static void hash_includes_cards(void)
     assert(layout_hash(&l) != h);
 }
 
+
+static void heading_only_page_dropped(void)
+{
+    /* filtered: only the later heading would be left */
+    assert(parse_sections("[" SEC(TILE("sensor.a")) "," SEC(TILE("sensor.x") "," HEAD("Lights") "," TILE("sensor.b")) "]") == 2);
+    assert(layout_filter(&l, reject_b, "sensor.b") == 2);   /* sensor.x still there */
+    assert(parse_sections("[" SEC(TILE("sensor.a")) "," SEC("{\"type\":\"markdown\"}," HEAD("Lights") "," TILE("sensor.b")) "]") == 2);
+    assert(layout_filter(&l, reject_b, "sensor.b") == 1 && !strcmp(P.items[0].entity, "sensor.a"));
+    /* parsed: an unsupported card and a heading only */
+    assert(parse_sections("[" SEC(TILE("sensor.a")) "," SEC("{\"type\":\"markdown\"}," HEAD("Lights")) "]") == 1);
+    /* hidden: the cards under the heading are all hidden */
+    assert(parse_sections("[" SEC(TILE("sensor.a")) "," SEC("{\"type\":\"markdown\"}," HEAD("Lights") ","
+        "{\"type\":\"tile\",\"entity\":\"sensor.b\"," COND_A "}") "]") == 2);
+    assert(layout_visible(&l, 0) == 1 && !strcmp(P.items[0].entity, "sensor.a"));
+}
+
 int main(void)
 {
     defaults();
@@ -272,6 +288,7 @@ int main(void)
     visible_flows_up();
     sanitize_rejects_corrupt();
     hash_includes_cards();
+    heading_only_page_dropped();
     puts("layout_grid: ok");
     return 0;
 }
