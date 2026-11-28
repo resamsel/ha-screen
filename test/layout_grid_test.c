@@ -171,6 +171,88 @@ static void item_cap_keeps_ranges(void)
     assert(P.ncards == 16 && P.count == 16 && ranges_ok(&P));
 }
 
+
+static bool reject_b(const char *entity, layout_kind_t kind, void *ctx)
+{
+    (void)kind;
+    return strcmp(entity, (const char *)ctx) != 0;
+}
+
+static void filter_keeps_spot(void)
+{
+    assert(parse_sections("[" SEC(TILE("sensor.a") "," TILE("sensor.b") "," TILE("sensor.c")) "]") == 1);
+    assert(layout_filter(&l, reject_b, "sensor.b") == 1);
+    assert(P.ncards == 3 && P.cards[1].n == 0 && P.count == 2 && P.cards[2].first == 1 && ranges_ok(&P));
+    assert(!strcmp(P.items[1].entity, "sensor.c"));
+}
+
+static void filter_partial_card(void)
+{
+    assert(parse_sections("[" SEC("{\"type\":\"entities\",\"entities\":[\"sensor.x\",\"sensor.b\",\"sensor.y\"]}") "]") == 1);
+    assert(layout_filter(&l, reject_b, "sensor.b") == 1);
+    assert(P.cards[0].n == 2 && P.count == 2 && !strcmp(P.items[1].entity, "sensor.y"));
+}
+
+static void only_empty_spots_page_dropped(void)
+{
+    assert(parse_sections("[" SEC("{\"type\":\"custom:x\"},{\"type\":\"markdown\"}") "," SEC(TILE("sensor.a")) "]") == 1);
+    assert(!strcmp(P.items[0].entity, "sensor.a"));
+    assert(parse_sections("[" SEC(TILE("sensor.a")) "," SEC(TILE("sensor.b") ",{\"type\":\"markdown\"}") "]") == 2);
+    assert(layout_filter(&l, reject_b, "sensor.b") == 1 && l.count == 1 && !strcmp(P.items[0].entity, "sensor.a"));
+    assert(parse_sections("[" SEC(TILE("sensor.b")) "]") == 1);
+    assert(layout_filter(&l, reject_b, "sensor.b") == 0);
+}
+
+static int place_page(const layout_page_t *pg, int w, int h, grid_rect_t *r)
+{
+    grid_size_t c[LAYOUT_MAX_CARDS];
+    for (int k = 0; k < pg->ncards; k++) c[k] = (grid_size_t){ pg->cards[k].cols, pg->cards[k].rows };
+    return grid_place(c, pg->ncards, w, h, r);
+}
+
+#define COND_A "\"visibility\":[{\"condition\":\"state\",\"entity\":\"sun.sun\",\"state\":\"up\"}]"
+static void visible_flows_up(void)
+{
+    grid_rect_t r[LAYOUT_MAX_CARDS];
+    const char *sec = "[" SEC("{\"type\":\"tile\",\"entity\":\"sensor.a\"," COND_A "}," TILE("sensor.b") "," TILE("sensor.c")) "]";
+    assert(parse_sections(sec) == 1);
+    assert(place_page(&P, 320, 480, r) == 3 && r[1].x1 == 164);
+    assert(layout_visible(&l, 0) == 1);
+    assert(P.ncards == 2 && P.cards[0].first == 0 && !strcmp(P.items[0].entity, "sensor.b") && ranges_ok(&P));
+    assert(place_page(&P, 320, 480, r) == 2 && r[0].x1 == 0);
+    /* 8 full-width rows: the 8th is cut off until one above it is hidden */
+    char buf[2048] = "[{\"type\":\"grid\",\"cards\":[{\"type\":\"tile\",\"entity\":\"sensor.h\",\"grid_options\":{\"columns\":12}," COND_A "}";
+    for (int i = 0; i < 7; i++) snprintf(buf + strlen(buf), sizeof buf - strlen(buf), ",{\"type\":\"tile\",\"entity\":\"sensor.t%d\",\"grid_options\":{\"columns\":12}}", i);
+    strcat(buf, "]}]");
+    assert(parse_sections(buf) == 1 && P.ncards == 8 && place_page(&P, 320, 480, r) == 7);
+    assert(layout_visible(&l, 0) == 1 && P.ncards == 7 && place_page(&P, 320, 480, r) == 7);
+    assert(!strcmp(P.items[6].entity, "sensor.t6"));
+    /* everything hidden: the first page stays as it is */
+    assert(parse_sections("[" SEC("{\"type\":\"tile\",\"entity\":\"sensor.a\"," COND_A "}") "]") == 1);
+    assert(layout_visible(&l, 0) == 1 && P.ncards == 1 && P.count == 1);
+}
+
+static void sanitize_rejects_corrupt(void)
+{
+    const char *sec = "[" SEC(TILE("sensor.a") "," TILE("sensor.b") "," TILE("sensor.c")) "]";
+    assert(parse_sections(sec) == 1 && layout_sanitize(&l));
+    parse_sections(sec); P.ncards = 17; assert(!layout_sanitize(&l) && l.count == 0);
+    parse_sections(sec); P.cards[0].first = 1; assert(!layout_sanitize(&l));
+    parse_sections(sec); P.cards[1].first = 0; assert(!layout_sanitize(&l));
+    parse_sections(sec); P.cards[2].n = 2; assert(!layout_sanitize(&l));
+    parse_sections(sec); P.span = 0; assert(!layout_sanitize(&l));
+    parse_sections(sec); P.cards[0].cols = 0; P.cards[1].cols = 40; P.cards[2].rows = 0;
+    assert(layout_sanitize(&l) && P.cards[0].cols == 1 && P.cards[1].cols == 12 && P.cards[2].rows == 1);
+}
+
+static void hash_includes_cards(void)
+{
+    assert(parse_sections("[" SEC(TILE("sensor.a")) "]") == 1);
+    uint32_t h = layout_hash(&l);
+    P.cards[0].cols = 12;
+    assert(layout_hash(&l) != h);
+}
+
 int main(void)
 {
     defaults();
@@ -184,6 +266,12 @@ int main(void)
     unsupported_keeps_spot();
     conditional_spot_keeps_cond();
     item_cap_keeps_ranges();
+    filter_keeps_spot();
+    filter_partial_card();
+    only_empty_spots_page_dropped();
+    visible_flows_up();
+    sanitize_rejects_corrupt();
+    hash_includes_cards();
     puts("layout_grid: ok");
     return 0;
 }
