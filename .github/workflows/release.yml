@@ -2,7 +2,8 @@ name: Release
 
 # Pushing a tag vMAJOR.MINOR.PATCH (e.g. v1.2.0) builds the firmware with the tag as its version
 # and publishes a GitHub release. The boards' "Update" button (config panel, Firmware page)
-# installs the latest release's ha-screen.bin and mdi_icons.bin (issue #14).
+# installs the latest release's ha-screen.bin (ThingPulse: ha-screen-thingpulse.bin) and
+# mdi_icons.bin (issue #14).
 # Tags with a suffix (v1.2.0-rc.1) become pre-releases, which "latest" - and so the boards - skip.
 on:
   push:
@@ -34,13 +35,11 @@ jobs:
         run: |
           . $IDF_PATH/export.sh
           echo "$GITHUB_REF_NAME" > version.txt   # the app version the board shows and compares
+          # both boards (docs/development.md "Boards"); *-full.bin: one image for the first USB flash at 0x0
           idf.py build
-          mkdir dist
-          cp build/lvgl_example.bin dist/ha-screen.bin
-          cp build/bootloader/bootloader.bin build/partition_table/partition-table.bin \
-             build/ota_data_initial.bin main/mdi_icons.bin dist/
-          # one image for the first USB flash (or a recovery): write it at 0x0
-          (cd build && python -m esptool --chip esp32c6 merge_bin -o ../dist/ha-screen-full.bin "@flash_args")
+          tools/package_release.sh waveshare dist
+          tools/idf-thingpulse.sh build
+          tools/package_release.sh thingpulse dist
           (cd dist && sha256sum * > SHA256SUMS)
       - name: Publish
         uses: softprops/action-gh-release@v2

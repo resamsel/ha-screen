@@ -13,6 +13,45 @@ docker run --rm -v "$PWD":/project -w /project espressif/idf:v5.3.2 sh test/run.
 
 Add a case to `test/layout_test.c` or `test/names_test.c` for every parser or naming fix.
 
+## Boards
+
+| | Waveshare ESP32-C6-Touch-LCD-1.47 | ThingPulse ePulse Feather + 3.5" wing |
+|---|---|---|
+| Build | `idf.py build` | `tools/idf-thingpulse.sh build` |
+| Build dir / sdkconfig / lock | `build/`, `sdkconfig`, `dependencies.lock` | `build-thingpulse/`, `sdkconfig.thingpulse` (git-ignored), `dependencies.lock.esp32` |
+| Board code | `components/esp_bsp/waveshare_c6_147/` | `components/esp_bsp/thingpulse_epulse_35/` |
+| Partition table | `partitions.csv` | `partitions.thingpulse.csv` |
+| Release assets | `ha-screen.bin`, `ha-screen-full.bin` | `ha-screen-thingpulse.bin`, `ha-screen-thingpulse-full.bin` |
+| Console / screenshots | USB-Serial-JTAG | UART0 at 1 Mbaud (`tools/screenshot.py <port> out.png --baud=1000000`) |
+
+The board is a build-time choice (`HA_SCREEN_BOARD` in `main/Kconfig.projbuild`), picked by the
+target: `sdkconfig.defaults.esp32` sets everything the ThingPulse needs. Both builds share
+`managed_components/`, which the component manager swaps on each switch (slow, harmless).
+`tools/package_release.sh <waveshare|thingpulse> <dir>` writes a board's release files.
+
+**ThingPulse first flash** (the factory firmware is gone afterwards; save it first with
+`esptool.py read_flash 0 0x800000 backup.bin`):
+
+```bash
+tools/idf-thingpulse.sh -p /dev/cu.usbserial-XXXX flash        # from source
+esptool.py --chip esp32 -p /dev/cu.usbserial-XXXX -b 460800 write_flash 0x0 ha-screen-thingpulse-full.bin   # from a release
+```
+
+At 921600 baud the console comes out garbled through the wing's CH343 on macOS; 1 Mbaud works.
+Monitor with `idf.py -B build-thingpulse -p <port> -b 1000000 monitor`. On the ESP32, BOOT
+held at power-on starts the ROM downloader, so the setup portal is opened by holding BOOT about
+1 s after a reset. OTA updates only replace the app: each board keeps the partition table it
+was first flashed with. An image for the other chip fails on the first write ("Wrong board
+image") before anything is switched.
+
+**ThingPulse display**: the ILI9488 takes 18-bit pixels over SPI; its driver converts RGB565,
+but expects native byte order while LVGL renders swapped (`CONFIG_LV_COLOR_16_SWAP`, which the
+images in `main/` are made for), so `bsp_display.c` swaps each flushed buffer back first.
+
+**Grid layout** (`main/grid.c`, `main/grid_page.c`, `LAYOUT_GRID` in `main/layout.c`): see the
+README's "ThingPulse: HA's card grid". Default card sizes are HA's `getGridOptions()` per card
+(frontend 20261028.8, noted in `layout.c`); check them when HA changes its cards.
+
 ## Flashing without a global esptool
 
 The firmware only needs `esptool` on the host. Either `brew install esptool`, or use a

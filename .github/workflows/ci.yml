@@ -17,9 +17,12 @@ jobs:
         run: sh test/run.sh
 
   build:
-    name: Firmware build
+    name: Firmware build (${{ matrix.board }})
     runs-on: ubuntu-latest
     container: espressif/idf:v5.3.2
+    strategy:
+      matrix:
+        board: [waveshare, thingpulse]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,13 +32,9 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           . $IDF_PATH/export.sh
-          idf.py build
+          if [ "${{ matrix.board }}" = thingpulse ]; then tools/idf-thingpulse.sh build; else idf.py build; fi
+          tools/package_release.sh ${{ matrix.board }} dist
       - uses: actions/upload-artifact@v4
         with:
-          name: firmware
-          path: |
-            build/lvgl_example.bin
-            build/partition_table/partition-table.bin
-            build/bootloader/bootloader.bin
-            build/ota_data_initial.bin
-            main/mdi_icons.bin
+          name: firmware-${{ matrix.board }}
+          path: dist/*

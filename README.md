@@ -1,6 +1,14 @@
 # ha-screen
 
-Home Assistant display for the Waveshare ESP32-C6-Touch-LCD-1.47.
+Home Assistant display for two boards:
+
+- **Waveshare ESP32-C6-Touch-LCD-1.47** (172x320): a page shows its cards stacked in portrait,
+  side by side in landscape.
+- **ThingPulse ePulse Feather + 3.5" display/capacitive touch FeatherWing** (ESP32, 320x480): a
+  page follows HA's own card grid (see *ThingPulse: HA's card grid* below).
+
+Each board has its own firmware and release file (`ha-screen.bin`, `ha-screen-thingpulse.bin`);
+building and flashing are in `docs/development.md` ("Boards").
 Settings (HA URL, settings entities, poll interval, graph style) are in `main/config.h`.
 
 ## Pages from a dashboard
@@ -39,6 +47,18 @@ once the board first reaches HA). The board re-reads it every minute and rebuild
   else HA's icon for its integration, device class or domain (`show_icon: false` hides it).
   All Material Design Icons are built in (`tools/make_icons.py` -> `main/mdi_icons.bin`)
 - up to 8 pages; anything else (other cards, missing or non-numeric entities) is skipped
+
+### ThingPulse: HA's card grid
+
+On the ThingPulse a section's cards take the place HA's sections view gives them: 12 columns
+across the screen, rows of 56 px with 8 px gaps (7 rows in portrait, 5 in landscape). A card's
+size is its `grid_options` (or older `layout_options`), else HA's default for its type; `rows:
+auto` cards (entities, glance, ...) get the height their entities need. Cards flow left to
+right and wrap like in HA. A first heading is the page title; later headings are a full-width
+label row. A card the board can't draw keeps its place empty. The page ends after the last row
+that fits completely: cards below it are left out. Hidden cards (visibility, conditional)
+take no space, so the cards below move up. Text grows up to 2x when a card has room for it
+(full width, 2+ rows).
 
 The last good layout is kept in flash, so the board starts with it when HA isn't reachable.
 
@@ -217,7 +237,8 @@ Wi-Fi name and password, the HA URL and the HA token are kept in flash (NVS) and
 board itself, so CI firmware can be flashed as-is. The board opens a **setup portal** when:
 
 - a setting is missing (first boot),
-- the BOOT button is held while it powers on, or
+- the BOOT button is held while it powers on (ThingPulse: press and hold BOOT about 1 s after
+  pressing RST; held at power-on, the ESP32 starts its flash downloader instead), or
 - Wi-Fi or Home Assistant didn't work within 2 min of booting (`HA_WIFI_PORTAL_S`): no Wi-Fi,
   HA unreachable at the URL, or the token rejected. The form then says which.
 
