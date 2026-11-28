@@ -1,3 +1,8 @@
+# Waveshare demo UI (unused by main/); it needs the QMI8658, so it is left out on boards without one
+if(IDF_TARGET STREQUAL "esp32")
+    idf_component_register()
+    return()
+endif()
 file(GLOB_RECURSE SRC_FILES "*.c")
 
 

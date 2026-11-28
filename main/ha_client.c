@@ -24,6 +24,7 @@ static void add_error(const char *fmt, ...);
 #include "esp_mac.h"
 #include "nvs.h"
 #include "ha_client.h"
+#include "bsp_board.h"   /* BSP_BIG_BSS */
 #include "dash_fetch.h"
 #include "cJSON.h"
 #include "icon_rule.h"
@@ -115,13 +116,13 @@ void ha_client_set_button_cb(ha_button_cb_t cb) { s_button_cb = cb; }
 void ha_client_set_press_cb(ha_press_cb_t cb) { s_press_cb = cb; }
 static volatile int s_press_page = -1, s_press_row = -1;   /* last tapped button */
 void ha_client_set_busy_cb(ha_busy_cb_t cb) { s_busy_cb = cb; }
-static ha_layout_t s_layout;              /* current layout, used only by the network task */
+static BSP_BIG_BSS ha_layout_t s_layout;              /* current layout, used only by the network task */
 static ha_picture_cb_t s_pic_cb;
 void ha_client_set_picture_cb(ha_picture_cb_t cb) { s_pic_cb = cb; }
 static ha_icon_cb_t s_icon_cb;
 void ha_client_set_icon_cb(ha_icon_cb_t cb) { s_icon_cb = cb; }
 static char *s_icon_rule[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];      /* from HA's icon tables */
-static char s_icon_last[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][48];   /* last icon reported */
+static BSP_BIG_BSS char s_icon_last[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][48];   /* last icon reported */
 static ha_climate_cb_t s_climate_cb;
 void ha_client_set_climate_cb(ha_climate_cb_t cb) { s_climate_cb = cb; }
 static volatile int s_tgt_page = -1, s_tgt_row = -1;
@@ -807,12 +808,12 @@ static bool json_num(const char *json, const char *key, float *out)
 /* ---- Card data cache: the last data sent for every card, saved to flash (cache_store) and
  * replayed through the same callbacks at boot, so the board shows it before HA answers ---- */
 enum { REC_VALUE, REC_GLATEST, REC_GPOINTS, REC_BUTTON, REC_WEATHER, REC_ICON, REC_FORECAST, REC_CALENDAR, REC_CLIMATE, REC_MEDIA, REC_LIGHT, REC_TYPES };
-static uint8_t *s_rec[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][REC_TYPES];
-static uint16_t s_rec_len[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][REC_TYPES];
+static BSP_BIG_BSS uint8_t *s_rec[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][REC_TYPES];
+static BSP_BIG_BSS uint16_t s_rec_len[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][REC_TYPES];
 /* During a switch (issue #83): the old view's records, so a rotation or theme rebuild of the
  * old view can repaint it; freed when the new view reaches the UI */
-static uint8_t *s_rec_old[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][REC_TYPES];
-static uint16_t s_rec_old_len[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][REC_TYPES];
+static BSP_BIG_BSS uint8_t *s_rec_old[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][REC_TYPES];
+static BSP_BIG_BSS uint16_t s_rec_old_len[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][REC_TYPES];
 static uint16_t s_old_hours[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 static bool s_has_old;
 static TaskHandle_t s_replay_old;         /* the task replaying them: its emits go to the UI, not the records */
@@ -2165,7 +2166,7 @@ static layout_mask_t cond_seed(const ha_layout_t *l)
 }
 
 static void use_layout(const ha_layout_t *l);
-static ha_layout_t s_scratch;
+static BSP_BIG_BSS ha_layout_t s_scratch;
 
 /* The cached whole layout with the cards and pages whose conditions hold now */
 static void cond_apply(void)

@@ -5,6 +5,8 @@
  *   SHOT END
  * tools/screenshot.py turns that into a PNG. There is no full frame buffer in RAM. */
 #include "screenshot.h"
+#include "sdkconfig.h"
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
 #include <stdio.h>
 #include <stdbool.h>
 #include "freertos/FreeRTOS.h"
@@ -107,3 +109,13 @@ void screenshot_start(void)
     if (usb_serial_jtag_driver_install(&cfg) != ESP_OK) return;
     xTaskCreate(task, "shot", 3072, NULL, 2, NULL);
 }
+#else
+/* no USB-serial-JTAG (ESP32): no screenshots; over UART0 a dump would take ~50 s */
+void screenshot_start(void) {}
+void screenshot_set_touch_cb(void (*cb)(void)) { (void)cb; }
+void screenshot_set_page_cb(void (*cb)(int page)) { (void)cb; }
+void screenshot_set_tap_cb(void (*cb)(int x, int y)) { (void)cb; }
+void screenshot_set_view_cb(void (*cb)(int)) { (void)cb; }
+void screenshot_set_rot_cb(void (*cb)(int)) { (void)cb; }
+void screenshot_set_cfg_cb(void (*cb)(int)) { (void)cb; }
+#endif
