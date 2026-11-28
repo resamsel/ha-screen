@@ -103,6 +103,11 @@ static void set_item(layout_item_t *it, const cJSON *card)
 
 /* ---- Conditions (issue #57): conditional cards and card / section visibility ---- */
 static void parse_card_body(const cJSON *card, int idx, layout_page_t *pg, ha_layout_t *l);
+#if LAYOUT_GRID
+#define PG_NCARDS(pg) ((pg)->ncards)
+#else
+#define PG_NCARDS(pg) 0
+#endif
 
 /* Index bit of the atom (added to l->conds if new); 0 when the table is full */
 static layout_mask_t cond_add(ha_layout_t *l, const char *entity, uint8_t op, const char *value, float n, int idx)
@@ -276,11 +281,34 @@ static void parse_card(const cJSON *card, int idx, layout_page_t *pg, ha_layout_
         parse_card(cJSON_GetObjectItemCaseSensitive(card, "card"), idx, pg, l, mask, depth + 1);
         return;
     }
+#if LAYOUT_GRID
+    if (pg->count >= LAYOUT_MAX_ROWS || pg->ncards >= LAYOUT_MAX_CARDS) {   /* page full: the rest is skipped */
+        LOGW("section %d: more than %d cards, extra skipped", idx, LAYOUT_MAX_CARDS);
+        return;
+    }
+    if (ct && !strcmp(ct, "heading")) {
+        const char *h = str(card, "heading"), *hi = str(card, "icon");
+        if (!h || !h[0]) return;                     /* nothing to show */
+        if (pg->ncards == 0 && !mask && !pg->title[0]) {   /* first card: the page title, no grid row */
+            copy(pg->title, sizeof(pg->title), h);
+            if (hi && strlen(hi) < sizeof(pg->title_icon)) copy(pg->title_icon, sizeof(pg->title_icon), hi);
+            return;
+        }
+        layout_item_t *it = &pg->items[pg->count];
+        it->kind = LAYOUT_HEADING;
+        it->cond = mask;
+        copy(it->name, sizeof(it->name), h);
+        if (hi && strlen(hi) < sizeof(it->icon)) copy(it->icon, sizeof(it->icon), hi);
+        pg->cards[pg->ncards++] = (layout_card_t){ .first = pg->count, .n = 1, .cols = GRID_COLS, .rows = 1, .cond = mask };
+        if (pg->count++ == 0) pg->kind = LAYOUT_HEADING;
+        return;
+    }
+#endif
     int before = pg->count;
     parse_card_body(card, idx, pg, l);
     for (int i = before; i < pg->count; i++) pg->items[i].cond = mask;
 #if LAYOUT_GRID
-    if (pg->count > before && pg->ncards < LAYOUT_MAX_CARDS) {
+    {   /* every card keeps its spot; one that added no items (unsupported, no entity) stays empty */
         layout_card_t *c = &pg->cards[pg->ncards++];
         c->first = before;
         c->n = pg->count - before;
@@ -395,7 +423,7 @@ static void parse_card_body(const cJSON *card, int idx, layout_page_t *pg, ha_la
             bool stats = !strcmp(ct, "statistics-graph");
             const cJSON *ents = cJSON_GetObjectItemCaseSensitive(card, "entities"), *e;
             const char *title = str(card, "title");
-            if (title && !pg->title[0]) copy(pg->title, sizeof(pg->title), title);
+            if (title && !pg->title[0] && (!LAYOUT_GRID || PG_NCARDS(pg) == 0)) copy(pg->title, sizeof(pg->title), title);
             int hours = stats ? (int)num(card, "days_to_show", 30) * 24 : (int)num(card, "hours_to_show", LAYOUT_HOURS_DEFAULT);
             int maxh = stats ? LAYOUT_STATS_HOURS_MAX : LAYOUT_HOURS_MAX;
             uint8_t fl = 0;
@@ -427,7 +455,7 @@ static void parse_card_body(const cJSON *card, int idx, layout_page_t *pg, ha_la
         if (ct && !strcmp(ct, "entities")) {   /* one row per entity; dividers, buttons etc. skipped */
             const cJSON *ents = cJSON_GetObjectItemCaseSensitive(card, "entities"), *e;
             const char *title = str(card, "title");
-            if (title && !pg->title[0]) {
+            if (title && !pg->title[0] && (!LAYOUT_GRID || PG_NCARDS(pg) == 0)) {
                 copy(pg->title, sizeof(pg->title), title);
                 const char *ti = str(card, "icon");
                 if (ti && strlen(ti) < sizeof(pg->title_icon)) copy(pg->title_icon, sizeof(pg->title_icon), ti);
@@ -717,7 +745,7 @@ bool layout_sanitize(ha_layout_t *l)
         layout_page_t *pg = &l->pages[p];
         if (pg->count < 1 || pg->count > LAYOUT_MAX_ROWS) { ok = false; break; }
         for (int i = 0; i < pg->count; i++)
-            if (pg->items[i].kind > LAYOUT_TODO) pg->items[i].kind = LAYOUT_VALUES;
+            if (pg->items[i].kind > (LAYOUT_GRID ? LAYOUT_HEADING : LAYOUT_TODO)) pg->items[i].kind = LAYOUT_VALUES;
         pg->kind = pg->items[0].kind;   /* kind of the first card */
         pg->title[sizeof(pg->title) - 1] = 0;
         for (int i = 0; i < pg->count; i++) {
@@ -772,7 +800,7 @@ int layout_filter(ha_layout_t *l, bool (*keep)(const char *entity, layout_kind_t
         layout_page_t pg = l->pages[p];
         int n = 0;
         for (int i = 0; i < pg.count; i++)
-            if (pg.items[i].kind == LAYOUT_CLOCK || (pg.items[i].image && !pg.items[i].entity[0]) ||   /* nothing to check */
+            if (pg.items[i].kind == LAYOUT_CLOCK || pg.items[i].kind == LAYOUT_HEADING || (pg.items[i].image && !pg.items[i].entity[0]) ||   /* nothing to check */
                 keep(pg.items[i].entity, pg.items[i].image && pg.items[i].kind == LAYOUT_PICTURE ? LAYOUT_VALUES : pg.items[i].kind, ctx)) pg.items[n++] = pg.items[i];
         for (int i = n; i < LAYOUT_MAX_ROWS; i++) memset(&pg.items[i], 0, sizeof(layout_item_t));
         pg.count = n;

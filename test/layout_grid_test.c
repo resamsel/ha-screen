@@ -105,6 +105,72 @@ static void column_span(void)
     assert(parse_sections("[{\"type\":\"grid\",\"column_span\":9,\"cards\":[" TILE("sensor.a") "]}]") == 1 && P.span == 4);
 }
 
+
+#define HEAD(t) "{\"type\":\"heading\",\"heading\":\"" t "\"}"
+
+static int ranges_ok(const layout_page_t *pg)
+{
+    int sum = 0;
+    for (int k = 0; k < pg->ncards; k++) {
+        if (pg->cards[k].first != sum) return 0;
+        sum += pg->cards[k].n;
+    }
+    return sum == pg->count;
+}
+
+static void heading_first_is_title(void)
+{
+    assert(parse_sections("[" SEC(HEAD("Climate") "," TILE("sensor.a") "," TILE("sensor.b")) "]") == 1);
+    assert(!strcmp(P.title, "Climate") && P.ncards == 2 && ranges_ok(&P));
+}
+
+static void heading_later_is_row(void)
+{
+    assert(parse_sections("[" SEC(TILE("sensor.a") "," HEAD("Lights") "," TILE("sensor.b")) "]") == 1);
+    assert(P.ncards == 3 && P.cards[1].n == 1);
+    SIZE(1, 12, 1);
+    assert(P.items[1].kind == LAYOUT_HEADING && !strcmp(P.items[1].name, "Lights") && P.title[0] == 0);
+    assert(ranges_ok(&P));
+}
+
+static void heading_empty_skipped(void)
+{
+    assert(parse_sections("[" SEC(TILE("sensor.a") ",{\"type\":\"heading\"}") "]") == 1);
+    assert(P.ncards == 1);
+}
+
+static void unsupported_keeps_spot(void)
+{
+    assert(parse_sections("[" SEC(TILE("sensor.a") ",{\"type\":\"custom:foo-card\",\"grid_options\":{\"columns\":6,\"rows\":2}},"
+        "{\"type\":\"markdown\"}," TILE("sensor.b")) "]") == 1);
+    assert(P.ncards == 4 && P.count == 2 && P.cards[1].n == 0 && P.cards[2].n == 0);
+    SIZE(1, 6, 2); SIZE(2, 12, 3);
+    assert(ranges_ok(&P));
+    assert(parse_sections("[" SEC(TILE("sensor.a") ",{\"type\":\"tile\"}") "]") == 1);
+    assert(P.ncards == 2 && P.cards[1].n == 0);
+}
+
+static void conditional_spot_keeps_cond(void)
+{
+    assert(parse_sections("[" SEC(TILE("sensor.a") ",{\"type\":\"conditional\",\"conditions\":[{\"entity\":\"sun.sun\",\"state\":\"above_horizon\"}],"
+        "\"card\":{\"type\":\"markdown\"}}") "]") == 1);
+    assert(P.ncards == 2 && P.cards[1].n == 0 && P.cards[1].cond == 1);
+}
+
+static void item_cap_keeps_ranges(void)
+{
+    char sec[4096] = "[" "{\"type\":\"grid\",\"cards\":[" TILE("sensor.t") ",{\"type\":\"entities\",\"entities\":[";
+    for (int i = 0; i < 20; i++) snprintf(sec + strlen(sec), sizeof sec - strlen(sec), "%s\"sensor.e%d\"", i ? "," : "", i);
+    strcat(sec, "]}," TILE("sensor.after") "]}]");
+    assert(parse_sections(sec) == 1);
+    assert(P.count == 16 && P.ncards == 2 && P.cards[1].n == 15 && ranges_ok(&P));
+    strcpy(sec, "[{\"type\":\"grid\",\"cards\":[");
+    for (int i = 0; i < 17; i++) snprintf(sec + strlen(sec), sizeof sec - strlen(sec), "%s{\"type\":\"tile\",\"entity\":\"sensor.t%d\"}", i ? "," : "", i);
+    strcat(sec, "]}]");
+    assert(parse_sections(sec) == 1);
+    assert(P.ncards == 16 && P.count == 16 && ranges_ok(&P));
+}
+
 int main(void)
 {
     defaults();
@@ -112,6 +178,12 @@ int main(void)
     grid_options_garbage();
     layout_options_converted();
     column_span();
+    heading_first_is_title();
+    heading_later_is_row();
+    heading_empty_skipped();
+    unsupported_keeps_spot();
+    conditional_spot_keeps_cond();
+    item_cap_keeps_ranges();
     puts("layout_grid: ok");
     return 0;
 }
