@@ -220,13 +220,12 @@ static lv_color_t theme_col(bool light, int c, uint32_t def)
 #define COL_ACCENT(light) theme_col(light, THEME_PRIMARY, 0x03A9F4)        /* HA's primary */
 #define COL_CARD(light)   theme_col(light, THEME_CARD, (light) ? 0xD5DAE0 : 0x3A3F47)
 
-/* Theme background image (centred 320x320, covers both orientations), or the HA theme's
- * background colour when it has one */
+/* Theme background image (centred 320x320, covers both orientations), over the HA theme's
+ * background colour */
 static void set_screen_bg(lv_obj_t *scr, bool light)
 {
-    bool own = s_ha_theme.has[light] & (1u << THEME_BG);
     lv_obj_set_style_bg_color(scr, theme_col(light, THEME_BG, light ? 0xFFFFFF : 0x000000), 0);
-    lv_obj_set_style_bg_img_src(scr, own ? NULL : light ? &bg_light : &bg_dark, 0);
+    lv_obj_set_style_bg_img_src(scr, light ? &bg_light : &bg_dark, 0);
 }
 static void ha_landscape_changed(bool landscape);
 static void ha_pres_changed(bool on, int secs);
