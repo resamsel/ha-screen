@@ -333,7 +333,9 @@ static void update(void)
     }
     if (err != ESP_OK || !esp_https_ota_is_complete_data_received(h)) {
         heap_log("failed");
-        snprintf(msg, sizeof msg, "Download failed");
+        /* esp_ota_write checks the image header's chip id: another board's firmware ends here,
+         * before anything is switched */
+        snprintf(msg, sizeof msg, err == ESP_ERR_OTA_VALIDATE_FAILED ? "Wrong board image" : "Download failed");
         goto abort;
     }
     if ((err = esp_https_ota_finish(h)) != ESP_OK) { snprintf(msg, sizeof msg, "Image invalid"); goto out; }
