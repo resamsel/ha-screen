@@ -5,4 +5,8 @@
 cmake_minimum_required(VERSION 3.5)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# tools/idf-thingpulse.sh passes its own component lock (-D DEPENDENCIES_LOCK=...)
+if(DEFINED DEPENDENCIES_LOCK)
+    idf_build_set_property(DEPENDENCIES_LOCK "${DEPENDENCIES_LOCK}")
+endif()
 project(lvgl_example)

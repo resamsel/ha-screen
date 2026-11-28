@@ -83,3 +83,6 @@ __pycache__/
 
 # macOS Finder metadata
 .DS_Store
+build-thingpulse/
+sdkconfig.thingpulse
+sdkconfig.thingpulse.old

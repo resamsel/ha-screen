@@ -75,6 +75,6 @@ direct_dependencies:
 - espressif/esp_websocket_client
 - idf
 - lvgl/lvgl
-manifest_hash: 785bf3e59642b5b944f89dabaa69e37f35e603bada0f9ecee96eb0da77a7fe9b
+manifest_hash: 41a82e9a86cfc38146f4b4395c9c0e227f2161327dd10515a22978d35c1b2baf
 target: esp32c6
 version: 2.0.0

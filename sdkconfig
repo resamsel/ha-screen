@@ -545,6 +545,12 @@ CONFIG_PARTITION_TABLE_MD5=y
 # end of Partition Table
 
 #
+# ha-screen
+#
+CONFIG_HA_SCREEN_BOARD_WAVESHARE_C6_147=y
+# end of ha-screen
+
+#
 # Compiler options
 #
 CONFIG_COMPILER_OPTIMIZATION_DEBUG=y
