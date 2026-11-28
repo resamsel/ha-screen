@@ -1903,7 +1903,7 @@ static void gauge_layout(int pg, int i)
     for (int pass = 0; pass < 3; pass++) {
         lv_font_glyph_dsc_t g;
         lv_coord_t dh = lv_font_get_glyph_dsc(vf, &g, '0', 0) ? g.box_h : vf->line_height / 2;
-        if (s_landscape) {                /* centred on the value, which sits lower */
+        if (LAYOUT_GRID ? w > 2 * h : s_landscape) {   /* wide, low block: centred on the value */
             base = cy + dh / 2;
             flat = cy;
             D = LV_MAX(LV_MIN(w - 24, 2 * (flat - blk.y1 - 4)), 40);
@@ -1912,7 +1912,8 @@ static void gauge_layout(int pg, int i)
             flat = blk.y1 + (h - (D / 2 + 6 + nh)) / 2 + D / 2;
             base = flat;
         }
-        const lv_font_t *want = D >= 120 ? &lv_font_latin_28 : D >= 96 ? &lv_font_latin_20 : &lv_font_latin_16;
+        const lv_font_t *want = (LAYOUT_GRID && D >= 220) ? &lv_font_latin_36 :   /* a big gauge: bigger value */
+                                D >= 120 ? &lv_font_latin_28 : D >= 96 ? &lv_font_latin_20 : &lv_font_latin_16;
         if (want == vf) break;
         vf = want;
     }
