@@ -677,8 +677,25 @@ static void tile_ctx(int pg, int i)
 static void blocks_compute(void)
 {
     memset(s_blk, 0, sizeof(s_blk));
-    for (int pg = 0; pg < PAGE_COUNT; pg++)
-        grid_page_blocks(&s_layout.pages[pg], SCR_W, SCR_H - TOP_M - BOTTOM_M, s_blk[pg]);
+    for (int pg = 0; pg < PAGE_COUNT; pg++) {
+        const layout_page_t *p = &s_layout.pages[pg];
+        grid_page_blocks(p, SCR_W, SCR_H - TOP_M - BOTTOM_M, s_blk[pg]);
+        for (int k = 0; k < p->ncards; k++) {   /* glance: cells flow 4 per row, as in HA */
+            const layout_card_t *c = &p->cards[k];
+            if (!c->n || p->items[c->first].kind != LAYOUT_GLANCE || !s_blk[pg][c->first].shown) continue;
+            grid_block_t *f = &s_blk[pg][c->first], *l = &s_blk[pg][c->first + c->n - 1];
+            int x1 = f->x1, x2 = f->x2, y1 = f->y1, y2 = l->y2;
+            int cols = LV_MIN(c->n, 4), rows = (c->n + 3) / 4;
+            for (int j = 0; j < c->n; j++) {
+                grid_block_t *b = &s_blk[pg][c->first + j];
+                int r = j / 4, col = j % 4;
+                b->x1 = x1 + col * (x2 - x1 + 1) / cols;
+                b->x2 = x1 + (col + 1) * (x2 - x1 + 1) / cols - 1;
+                b->y1 = y1 + r * (y2 - y1 + 1) / rows;
+                b->y2 = y1 + (r + 1) * (y2 - y1 + 1) / rows - 1;
+            }
+        }
+    }
 }
 #include "grid.h"
 #else
@@ -2038,7 +2055,7 @@ static void glance_update(int pg, int i, const char *value, const char *unit, co
  * Landscape blocks are columns: those rows are drawn like glance cells. Same labels as glance. */
 static void create_entity_row(lv_obj_t *page, int pg, int i)
 {
-    if (s_landscape) { create_glance(page, pg, i); return; }
+    if (TILE_LAND) { create_glance(page, pg, i); return; }   /* grid: always rows */
     lv_area_t blk;
     graph_block(GI(pg, i), &blk);
     int w = lv_area_get_width(&blk), h = lv_area_get_height(&blk);
