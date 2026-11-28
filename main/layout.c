@@ -376,11 +376,12 @@ static int pages_compact(ha_layout_t *l, const bool *keep_page)
     return np;
 }
 
+/* A page is worth showing when a card other than a heading has something to draw */
 static bool page_has_visible(const layout_page_t *pg, layout_mask_t true_mask)
 {
     if (pg->cond & ~true_mask) return false;
     for (int k = 0; k < pg->ncards; k++)
-        if (!(pg->cards[k].cond & ~true_mask) && pg->cards[k].n) return true;
+        if (!(pg->cards[k].cond & ~true_mask) && pg->cards[k].n && pg->items[pg->cards[k].first].kind != LAYOUT_HEADING) return true;
     return false;
 }
 
@@ -426,6 +427,9 @@ int layout_visible(ha_layout_t *l, layout_mask_t true_mask)
 /* Fills *pg from one section; returns false if nothing usable. */
 /* Fills *pg from one section: every supported card becomes one item (block) with its own
  * kind, in dashboard order; returns false if nothing usable. */
+#if LAYOUT_GRID
+static bool page_has_visible(const layout_page_t *pg, layout_mask_t true_mask);
+#endif
 static bool parse_section(const cJSON *sec, int idx, layout_page_t *pg, ha_layout_t *l)
 {
     const char *type = str(sec, "type");
@@ -445,7 +449,11 @@ static bool parse_section(const cJSON *sec, int idx, layout_page_t *pg, ha_layou
 #endif
     const cJSON *card;
     cJSON_ArrayForEach(card, cards) parse_card(card, idx, pg, l, 0, 0);
+#if LAYOUT_GRID
+    return page_has_visible(pg, (layout_mask_t)~0);   /* headings alone are no page */
+#else
     return pg->count > 0;
+#endif
 }
 
 /* One card of a section (any number of items, or none) */
@@ -889,7 +897,7 @@ int layout_filter(ha_layout_t *l, bool (*keep)(const char *entity, layout_kind_t
         for (int i = 0; i < pg->count; i++) keep_item[i] = item_checked(&pg->items[i], keep, ctx);
         for (int k = 0; k < LAYOUT_MAX_CARDS; k++) keep_card[k] = true;
         page_compact(pg, keep_item, keep_card);
-        keep_page[p] = pg->count > 0;
+        keep_page[p] = page_has_visible(pg, (layout_mask_t)~0);   /* not just a heading left */
     }
     return pages_compact(l, keep_page);
 }
