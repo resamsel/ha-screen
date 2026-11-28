@@ -25,3 +25,9 @@
 #define BSP_PIN_I2C_SDA  GPIO_NUM_23
 #define BSP_PIN_I2C_SCL  GPIO_NUM_22
 #define BSP_TOUCH_ADDR   0x38           /* FT6236 */
+
+/* touch orientation relative to the panel (FT6236 on the 3.5" wing) */
+#define BSP_TOUCH_SWAP_XY  0
+#define BSP_TOUCH_MIRROR_X 0
+#define BSP_TOUCH_MIRROR_Y 0
+#define BSP_LCD_PIXEL_CLOCK_HZ (27 * 1000 * 1000)

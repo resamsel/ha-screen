@@ -23,14 +23,17 @@
 #include "icons.h"
 #include "ota.h"
 
-#define BUTTON_GPIO GPIO_NUM_9   /* BOOT button, low when pressed */
+#include "bsp_board.h"
+#define BUTTON_GPIO BSP_BUTTON_GPIO   /* BOOT button, low when pressed */
 #include "driver/gpio.h"
 static void button_init(void);
 #include "config.h"
 // #include "bsp_wifi.h"
 // #include "bsp_sdcard.h"
 // #include "bsp_battery.h"
+#if BSP_HAS_IMU
 #include "bsp_qmi8658.h"
+#endif
 #include "imu.h"
 
 // #include "iot_button.h"
@@ -64,14 +67,17 @@ LV_FONT_DECLARE(lv_font_clock_72)
 #define EXAMPLE_DISPLAY_ROTATION 0
 
 #if EXAMPLE_DISPLAY_ROTATION == 90 || EXAMPLE_DISPLAY_ROTATION == 270
-#define EXAMPLE_LCD_H_RES (320)
-#define EXAMPLE_LCD_V_RES (172)
+#define EXAMPLE_LCD_H_RES (BSP_V_RES)
+#define EXAMPLE_LCD_V_RES (BSP_H_RES)
 #else
-#define EXAMPLE_LCD_H_RES (172)
-#define EXAMPLE_LCD_V_RES (320)
+#define EXAMPLE_LCD_H_RES (BSP_H_RES)
+#define EXAMPLE_LCD_V_RES (BSP_V_RES)
 #endif
 
-#define EXAMPLE_LCD_DRAW_BUFF_HEIGHT (50)
+/* the panel's offset in the controller's RAM (Waveshare: 34 px on its short side); none = no call */
+#define PANEL_GAP(x, y) do { if (BSP_PANEL_GAP_X || BSP_PANEL_GAP_Y) ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel_handle, (x), (y))); } while (0)
+
+#define EXAMPLE_LCD_DRAW_BUFF_HEIGHT (BSP_DRAW_LINES)
 #define EXAMPLE_LCD_DRAW_BUFF_DOUBLE (1)
 
 
@@ -424,7 +430,7 @@ void app_main(void)
 #define DOTS_SHOW_MS 3000                /* page dots fade out this long after the last touch */
 #define PAGE_W     SCR_W
 #define SWIPE_MIN  40                    /* drag distance that flips the page */
-static ha_layout_t s_layout;                  /* pages from the HA dashboard (LVGL lock) */
+static BSP_BIG_BSS ha_layout_t s_layout;                  /* pages from the HA dashboard (LVGL lock) */
 #define PAGE_COUNT (s_layout.count)
 #define KIND(pg, i)  (s_layout.pages[pg].items[i].kind)   /* each card is its own block */
 #define ROWS(pg)     (s_layout.pages[pg].count)
@@ -536,7 +542,7 @@ static lv_obj_t *s_icon[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 static lv_img_dsc_t s_icon_dsc[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 static uint8_t *s_icon_px[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];   /* resampled bitmap (not 24 px), owned */
 static uint8_t s_icon_sz[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
-static char s_icon_name[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][48];   /* kept across UI rebuilds */
+static BSP_BIG_BSS char s_icon_name[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][48];   /* kept across UI rebuilds */
 #define ICON_GAP 6
 #define GRAPH_ICON 32   /* px, the icon at a graph card's top right */
 /* the card has room set aside for an icon (unless show_icon: false) */
@@ -679,7 +685,7 @@ static void value_pos(int pg, int i, lv_coord_t *cx, lv_coord_t *y)
 }
 
 /* ---- Name labels: shortened when too wide ---- */
-static char s_full[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][32];   /* names before shortening */
+static BSP_BIG_BSS char s_full[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][32];   /* names before shortening */
 
 static int name_width(const char *txt, void *ctx)
 {
@@ -1062,7 +1068,7 @@ static wx_fc_t *s_fc_data[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];   /* last forecast
 static lv_obj_t *s_wx_icon[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS], *s_wx_cond[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 static lv_obj_t *s_wx_name[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS], *s_wx_temp[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 static lv_obj_t *s_wx_unit[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS], *s_wx_hum[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
-static char s_wx_last[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][24];   /* condition the icon shows */
+static BSP_BIG_BSS char s_wx_last[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][24];   /* condition the icon shows */
 
 static const struct { const char *state, *text; } WX_TEXT[] = {
     { "clear-night", "Clear, night" }, { "cloudy", "Cloudy" }, { "exceptional", "Exceptional" },
@@ -2004,7 +2010,7 @@ typedef struct {
     uint32_t sent_at;                     /* lv_tick of the last set_temperature, 0 = none */
     lv_timer_t *timer;
 } th_t;
-static th_t s_th[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
+static BSP_BIG_BSS th_t s_th[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 
 static void th_show(int pg, int i)
 {
@@ -2158,7 +2164,7 @@ typedef struct {
     lv_obj_t *name, *title, *artist, *btn[2];
     char state[16];
 } med_t;
-static med_t s_med[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
+static BSP_BIG_BSS med_t s_med[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 
 static void med_paint(int pg, int i)
 {
@@ -2273,7 +2279,7 @@ typedef struct {
     uint32_t sent_at;
     lv_timer_t *timer;
 } lt_t;
-static lt_t s_lt[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
+static BSP_BIG_BSS lt_t s_lt[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 
 static void lt_paint(int pg, int i)
 {
@@ -4983,19 +4989,19 @@ static esp_err_t app_lvgl_init(void)
     disp_cfg.rotation.swap_xy = true;
     disp_cfg.rotation.mirror_x = true;
     disp_cfg.rotation.mirror_y = false;
-    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel_handle, 0, 34));
+    PANEL_GAP(BSP_PANEL_GAP_Y, BSP_PANEL_GAP_X);
 #elif EXAMPLE_DISPLAY_ROTATION == 180
     disp_cfg.rotation.swap_xy = false;
     disp_cfg.rotation.mirror_x = true;
     disp_cfg.rotation.mirror_y = true;
-    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel_handle, 34, 0));
+    PANEL_GAP(BSP_PANEL_GAP_X, BSP_PANEL_GAP_Y);
 #elif EXAMPLE_DISPLAY_ROTATION == 270
     disp_cfg.rotation.swap_xy = true;
     disp_cfg.rotation.mirror_x = false;
     disp_cfg.rotation.mirror_y = true;
-    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel_handle, 0, 34));
+    PANEL_GAP(BSP_PANEL_GAP_Y, BSP_PANEL_GAP_X);
 #else
-    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel_handle, 34, 0));
+    PANEL_GAP(BSP_PANEL_GAP_X, BSP_PANEL_GAP_Y);
 #endif
     lvgl_disp = lvgl_port_add_disp(&disp_cfg);
 
@@ -5044,8 +5050,10 @@ static void apply_rotation(void)
 {
     /* the panel's 172 px side sits 34 px into the controller's 240 px RAM: centred, so the
      * same gap holds when mirrored (180/270) */
-    if (s_rot & 1) esp_lcd_panel_set_gap(panel_handle, 0, 34);
-    else esp_lcd_panel_set_gap(panel_handle, 34, 0);
+    if (BSP_PANEL_GAP_X || BSP_PANEL_GAP_Y) {
+        if (s_rot & 1) esp_lcd_panel_set_gap(panel_handle, BSP_PANEL_GAP_Y, BSP_PANEL_GAP_X);
+        else esp_lcd_panel_set_gap(panel_handle, BSP_PANEL_GAP_X, BSP_PANEL_GAP_Y);
+    }
     lv_disp_set_rotation(lvgl_disp, (lv_disp_rot_t)s_rot);
 }
 
@@ -5103,6 +5111,7 @@ static void orient_apply(void *arg)
 #define IMU_POLL_MS    100
 #define IMU_HOLD_MS    1500
 /* Rotation the board is held in, or -1 when flat or ambiguous. Raw values, 4 g range. */
+#if BSP_HAS_IMU
 static int imu_rotation(int ax, int ay, int az)
 {
     int axa = abs(ax), aya = abs(ay), aza = abs(az);
@@ -5174,6 +5183,9 @@ static void imu_init(i2c_master_bus_handle_t bus)
     bsp_qmi8658_init(bus);
     lv_timer_create(imu_poll, IMU_POLL_MS, NULL);
 }
+#else
+static void imu_init(i2c_master_bus_handle_t bus) { (void)bus; }   /* no IMU on this board */
+#endif
 
 static void auto_rot_cb(lv_event_t *e)
 {
