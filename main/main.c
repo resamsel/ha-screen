@@ -231,7 +231,25 @@ static lv_color_t theme_col(bool light, int c, uint32_t def)
 static void set_screen_bg(lv_obj_t *scr, bool light)
 {
     lv_obj_set_style_bg_color(scr, theme_col(light, THEME_BG, light ? 0xFFFFFF : 0x000000), 0);
+#if LAYOUT_GRID
+    /* 320x480 / 480x320: the 320x320 image zoomed 1.5x (480 px) as the screen's first child,
+     * so it covers the whole screen (a style background image can't be zoomed) */
+    static const char BG_TAG[] = "bg";
+    lv_obj_t *img = lv_obj_get_child_cnt(scr) ? lv_obj_get_child(scr, 0) : NULL;
+    if (!img || lv_obj_get_user_data(img) != (void *)BG_TAG) {
+        img = lv_img_create(scr);
+        lv_obj_set_user_data(img, (void *)BG_TAG);
+        lv_obj_move_to_index(img, 0);
+        lv_obj_clear_flag(img, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(img, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    }
+    lv_img_set_src(img, light ? &bg_light : &bg_dark);
+    lv_img_set_zoom(img, 384);
+    lv_img_set_antialias(img, false);
+    lv_obj_center(img);
+#else
     lv_obj_set_style_bg_img_src(scr, light ? &bg_light : &bg_dark, 0);
+#endif
 }
 static void ha_landscape_changed(bool landscape);
 static void ha_pres_changed(bool on, int secs);
@@ -261,12 +279,12 @@ static void update_mode_progress(ota_state_t st, int pct, const char *msg)
         lv_obj_align(t, LV_ALIGN_CENTER, 0, -40);
         label = lv_label_create(scr);
         lv_obj_set_style_text_color(label, lv_color_hex(0xB4BBC2), 0);
-        lv_obj_set_width(label, 150);
+        lv_obj_set_width(label, lv_disp_get_hor_res(NULL) * 150 / 172);
         lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_align(label, LV_ALIGN_CENTER, 0, 0);
         bar = lv_bar_create(scr);
-        lv_obj_set_size(bar, 132, 8);
+        lv_obj_set_size(bar, lv_disp_get_hor_res(NULL) * 132 / 172, 8);
         lv_obj_set_style_bg_color(bar, lv_color_hex(0x18BCF2), LV_PART_INDICATOR);
         lv_obj_align(bar, LV_ALIGN_CENTER, 0, 40);
     }
