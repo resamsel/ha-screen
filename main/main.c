@@ -418,10 +418,22 @@ void app_main(void)
 #else
 #define TILE_LAND s_landscape
 #endif
+#if LAYOUT_GRID
+/* Text step of the tile being laid out (tile_ctx): 0 = today's sizes, 1/2 = 1.5x/2x when its
+ * block has room; the value only takes the big (digits-only) fonts while its text is numeric */
+static int s_ts, s_vs;
+#define VFONT  (s_vs == 2 ? &lv_font_clock_72 : s_vs == 1 ? &lv_font_clock_56 : &lv_font_latin_36)
+#define UFONT  (s_ts == 2 ? &lv_font_latin_36 : s_ts == 1 ? &lv_font_latin_28 : &lv_font_latin_22)
+#define NFONT  (s_ts == 2 ? &lv_font_latin_28 : s_ts == 1 ? &lv_font_latin_22 : &lv_font_latin_16)
+#define NAME_DY (((const lv_font_t *)VFONT)->line_height + 4)   /* name label below the value's top */
+#define TEXT_STEP0() (s_ts = s_vs = 0)   /* graphs and others: today's sizes */
+#else
 #define VFONT  (TILE_LAND ? &lv_font_latin_28 : &lv_font_latin_36)
 #define UFONT  (TILE_LAND ? &lv_font_latin_16 : &lv_font_latin_22)
 #define NFONT  (TILE_LAND ? &lv_font_latin_14 : &lv_font_latin_16)
 #define NAME_DY (TILE_LAND ? 34 : 44)       /* name label below the value's top */
+#define TEXT_STEP0() ((void)0)
+#endif
 
 /* ---- Main screen: pages dragged left/right, with page dots at the bottom ----------
  * Sensor pages (temperature, humidity) first, then the graph page.
@@ -652,6 +664,14 @@ static void value_pos(int pg, int i, lv_coord_t *cx, lv_coord_t *y);
 /* every item's block on HA's card grid, recomputed by create_pages (rotation, new layout) */
 static BSP_BIG_BSS grid_block_t s_blk[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 #define ITEM_SHOWN(pg, i) (s_blk[pg][i].shown)
+static uint8_t s_step[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];   /* tiles' text step, set by create_pages */
+static void tile_ctx(int pg, int i)
+{
+    s_ts = s_step[pg][i];
+    s_vs = s_ts && s_val[pg][i] && grid_text_is_numeric(lv_label_get_text(s_val[pg][i])) ? s_ts : 0;
+}
+#define TILE_CTX(pg, i) tile_ctx(pg, i)
+#define TILE_ICON_SIZE(pg, i) (ICON_SIZE * (2 + s_step[pg][i]) / 2)
 /* a tile shows its name below the value only when the block has a second row's height */
 #define TILE_NAME_SHOWN(b) (lv_area_get_height(b) >= GRID_ROW_H + GRID_GAP)
 static void blocks_compute(void)
@@ -663,6 +683,8 @@ static void blocks_compute(void)
 #include "grid.h"
 #else
 #define ITEM_SHOWN(pg, i) 1
+#define TILE_CTX(pg, i) ((void)0)
+#define TILE_ICON_SIZE(pg, i) ICON_SIZE
 #define TILE_NAME_SHOWN(b) 1
 #endif
 #define TEXT_PAD 12  /* text inside a card stays this far from its edges (issue #84); charts and icons don't */
@@ -685,17 +707,18 @@ static void icon_place(int pg, int i)
     lv_coord_t cx, y;
     value_pos(pg, i, &cx, &y);
     const lv_font_t *vf = VFONT;
-    if (TILE_LAND) lv_obj_set_pos(o, cx - ICON_SIZE / 2, y - ICON_SIZE - 2);
+    lv_coord_t isz = lv_obj_get_width(o);   /* grows with the text on the grid */
+    if (TILE_LAND) lv_obj_set_pos(o, cx - isz / 2, y - isz - 2);
     else {                                /* just left of the (centred) value */
         lv_coord_t x = 6;
         if (s_val[pg][i]) {
             lv_obj_update_layout(s_val[pg][i]);
-            x = lv_obj_get_x(s_val[pg][i]) - ICON_GAP - ICON_SIZE;
+            x = lv_obj_get_x(s_val[pg][i]) - ICON_GAP - isz;
         }
         /* a wide value takes the room: no icon rather than a cut value */
         if (x < 2) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
         else if (icon_bitmap(s_icon_name[pg][i])) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_pos(o, LV_MAX(x, 2), y + (vf->line_height - ICON_SIZE) / 2);
+        lv_obj_set_pos(o, LV_MAX(x, 2), y + (vf->line_height - isz) / 2);
     }
 }
 
@@ -705,6 +728,7 @@ static void value_pos(int pg, int i, lv_coord_t *cx, lv_coord_t *y)
 {
 #if LAYOUT_GRID
     {   /* centred in the card's block; value + name as a pair when the name fits below */
+        if (KIND(pg, i) == LAYOUT_VALUES) TILE_CTX(pg, i); else TEXT_STEP0();
         lv_area_t b;
         graph_block(GI(pg, i), &b);
         *cx = (b.x1 + b.x2 + 1) / 2;
@@ -777,6 +801,7 @@ static void page_names_update(int pg)
             max_w = LV_MIN(max_w, name_max_w(pg, i));
         }
         if (!cnt) continue;
+        if (kinds[k] == LAYOUT_VALUES) TILE_CTX(pg, idx[0]); else TEXT_STEP0();
         names_abbreviate(n, cnt, max_w, name_width, NULL);
         for (int c = 0; c < cnt; c++) {
             int i = idx[c];
@@ -784,11 +809,13 @@ static void page_names_update(int pg)
             if (kinds[k] == LAYOUT_GRAPH) {   /* left-aligned at the top of the graph block */
                 s_gi = GI(pg, i);
                 if (!s_g_name) continue;
+                TEXT_STEP0();
                 graph_name_pos(&cx, &y);
                 set_name_label(s_g_name, n[c], name_max_w(pg, i), cx, y - NAME_DY, true, 1);
             } else {
                 if (!s_name[pg][i]) continue;
                 value_pos(pg, i, &cx, &y);
+                lv_obj_set_style_text_font(s_name[pg][i], NFONT, 0);
                 /* tiles: the full card width (the icon sits beside the value, not the name);
                  * portrait rows have room for a second line */
                 lv_area_t b;
@@ -843,6 +870,11 @@ static void place_value(int pg, int row)
     bool crisp = s_crisp[g];
     crisp_off(g);
     value_pos(pg, row, &cx, &y);
+#if LAYOUT_GRID
+    lv_obj_set_style_text_font(s_val[pg][row], VFONT, 0);   /* numeric <-> text changes the step */
+    lv_obj_set_style_text_font(s_unit[pg][row], UFONT, 0);
+    if (s_name[pg][row]) lv_obj_set_style_text_font(s_name[pg][row], NFONT, 0);
+#endif
     place_pair(s_val[pg][row], s_unit[pg][row], cx, y, false);
     icon_place(pg, row);                  /* follows the value's width */
     page_relayout(pg);
@@ -2752,6 +2784,7 @@ static void ha_sensor_changed(int page, int row, const char *value, const char *
         {   /* the whole card width: the value is never cut for the icon's sake */
             lv_area_t b;
             graph_block(GI(page, row), &b);
+            TILE_CTX(page, row);
             fit_value(s_val[page][row], s_unit[page][row], lv_area_get_width(&b) - 8);
         }
         if (strncmp(s_full[page][row], name, 31)) {
@@ -2792,6 +2825,7 @@ static void ha_graph_changed(int graph, int row, const char *latest, const char 
         }
         lv_label_set_text(s_g_val, latest);
         lv_label_set_text(s_g_unit, unit ? unit : "");
+        TEXT_STEP0();
         fit_value(s_g_val, s_g_unit, name_max_w(graph, row));   /* clear of the icon */
         place_graph_value();
     }
@@ -2951,6 +2985,7 @@ static lv_obj_t *make_page(int pg)
 
 static void create_graph(lv_obj_t *page)
 {
+    TEXT_STEP0();
     /* name on top, value (unit beside it) below, chart filling the rest of the block */
     lv_coord_t cx, y, ny;
     graph_value_pos(&cx, &y);
@@ -3143,6 +3178,13 @@ static void create_pages(lv_obj_t *scr)
             if (it->kind == LAYOUT_CALENDAR) { create_calendar(page, pg, i); cal_draw(pg, i); continue; }
             if (it->kind == LAYOUT_TODO) { create_todo(page, pg, i); todo_draw(pg, i); continue; }
             lv_coord_t cx, y;
+#if LAYOUT_GRID
+            {
+                lv_area_t b;
+                graph_block(GI(pg, i), &b);
+                s_step[pg][i] = grid_text_step(lv_area_get_width(&b), lv_area_get_height(&b), 120, 64);
+            }
+#endif
             value_pos(pg, i, &cx, &y);
             s_name[pg][i] = lv_label_create(page);
             lv_obj_set_style_text_font(s_name[pg][i], NFONT, 0);
@@ -3157,7 +3199,7 @@ static void create_pages(lv_obj_t *scr)
             lv_obj_set_style_text_font(s_unit[pg][i], UFONT, 0);
             lv_obj_set_style_text_opa(s_unit[pg][i], LV_OPA_COVER, 0);
             place_value(pg, i);
-            if (icon_slot(pg, i)) { icon_create(page, pg, i, icon_color(), ICON_SIZE); icon_place(pg, i); }
+            if (icon_slot(pg, i)) { icon_create(page, pg, i, icon_color(), TILE_ICON_SIZE(pg, i)); icon_place(pg, i); }
         }
         page_names_update(pg);
     }

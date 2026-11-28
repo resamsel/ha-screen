@@ -39,6 +39,6 @@ bool grid_text_is_numeric(const char *s)
 {
     if (!s || !*s) return false;
     for (; *s; s++)
-        if (!strchr("0123456789 .,-+%:/", *s)) return false;
+        if (!strchr("0123456789 .,-+%:", *s)) return false;
     return true;
 }
