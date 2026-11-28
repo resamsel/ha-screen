@@ -1,8 +1,10 @@
 #include "bsp_display.h"
+#include "sdkconfig.h"
 #include "bsp_spi.h"
 #include "driver/ledc.h"
 #include "esp_lcd_ili9488.h"
 #include "esp_log.h"
+#include "esp_lcd_panel_interface.h"
 
 static const char *TAG = "bsp_display";
 static uint8_t g_brightness;
@@ -12,6 +14,20 @@ static uint8_t g_brightness;
 #define BL_CHANNEL LEDC_CHANNEL_0
 #define BL_RES     LEDC_TIMER_10_BIT
 #define BL_MAX     1024
+
+/* LVGL renders byte-swapped RGB565 (CONFIG_LV_COLOR_16_SWAP, which the images in main/ are made
+ * for); the ILI9488 driver converts native RGB565. Swap back in place just before it converts:
+ * LVGL redraws the whole area into the buffer before its next flush. */
+static esp_err_t (*s_draw_bitmap)(esp_lcd_panel_t *, int, int, int, int, const void *);
+
+static esp_err_t draw_bitmap_unswap(esp_lcd_panel_t *panel, int x1, int y1, int x2, int y2, const void *data)
+{
+#if CONFIG_LV_COLOR_16_SWAP
+    uint16_t *px = (uint16_t *)data;
+    for (size_t i = 0, n = (size_t)(x2 - x1) * (y2 - y1); i < n; i++) px[i] = (uint16_t)((px[i] >> 8) | (px[i] << 8));
+#endif
+    return s_draw_bitmap(panel, x1, y1, x2, y2, data);
+}
 
 void bsp_display_init(esp_lcd_panel_io_handle_t *io_handle, esp_lcd_panel_handle_t *panel_handle, size_t max_transfer_sz)
 {
@@ -32,6 +48,8 @@ void bsp_display_init(esp_lcd_panel_io_handle_t *io_handle, esp_lcd_panel_handle
         .bits_per_pixel = 18,   /* SPI: 18-bit only; the driver converts RGB565 */
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_ili9488(*io_handle, &panel_config, max_transfer_sz, panel_handle));
+    s_draw_bitmap = (*panel_handle)->draw_bitmap;
+    (*panel_handle)->draw_bitmap = draw_bitmap_unswap;
     ESP_ERROR_CHECK(esp_lcd_panel_reset(*panel_handle));
     ESP_ERROR_CHECK(esp_lcd_panel_init(*panel_handle));
     ESP_ERROR_CHECK(esp_lcd_panel_mirror(*panel_handle, false, false));
