@@ -34,6 +34,11 @@ static int parse_sections(const char *sections, ha_layout_t *l)
 #define BTN(e) "{\"type\":\"button\",\"entity\":\"" e "\"}"
 #define SEC(...) "{\"type\":\"grid\",\"cards\":[" __VA_ARGS__ "]}"
 
+static void test_waveshare_layout_unchanged(void)
+{
+    assert(sizeof(ha_layout_t) == 14036 && LAYOUT_MAX_ROWS == 4);
+}
+
 static void test_view_theme(void)
 {
     ha_layout_t l;
@@ -576,6 +581,7 @@ int main(void)
     test_sanitize();
     test_calendar();
     test_fixture();
+    test_waveshare_layout_unchanged();
     test_name();
     test_name_template();
     test_hours();
