@@ -6,6 +6,7 @@
 
 /* The layout lives in the flash cache partition: at ~10 KB it no longer fits in NVS */
 #define VERSION 11  /* bump when ha_layout_t changes */
+_Static_assert(sizeof(ha_layout_t) + 20 <= CACHE_LAYOUT_SLOT, "layout does not fit its cache slot");
 
 bool layout_store_load(ha_layout_t *out)
 {

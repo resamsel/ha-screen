@@ -15,8 +15,8 @@ typedef struct {
 } hdr_t;
 
 static const struct { uint32_t off, size; } AREA[CACHE_AREAS] = {
-    [CACHE_LAYOUT] = { 0x00000, 0x08000 },   /* 2 x 16 KB */
-    [CACHE_DATA]   = { 0x10000, 0x20000 },   /* 2 x 64 KB */
+    [CACHE_LAYOUT] = { 0x00000, 2 * CACHE_LAYOUT_SLOT },
+    [CACHE_DATA]   = { CACHE_DATA_OFF, 2 * CACHE_DATA_SLOT },
 };
 
 static const esp_partition_t *part(void)

@@ -1,0 +1,10 @@
+# Name,   Type, SubType, Offset,   Size,     Flags
+# ThingPulse ePulse Feather (8 MB): like partitions.csv, with a bigger cache for the grid layout
+# (layout 2 x 64 KB + data 2 x 96 KB); the OTA slots are 64 KB smaller to pay for it.
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+ota_0,    app,  ota_0,   0x10000,  0x2A0000,
+ota_1,    app,  ota_1,   0x2B0000, 0x2A0000,
+icons,    data, 0x41,    0x550000, 0x250000,
+cache,    data, 0x40,    0x7A0000, 0x50000,
+otadata,  data, ota,     0x7F0000, 0x2000,

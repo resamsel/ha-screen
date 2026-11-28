@@ -238,6 +238,7 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         esp_wifi_connect();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *e = data;
+        ESP_LOGI(TAG, "internal heap free %u, largest %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         ESP_LOGI(TAG, "Wi-Fi up, IP " IPSTR, IP2STR(&e->ip_info.ip));
         s_wifi_ever = true;
         xEventGroupSetBits(s_events, WIFI_UP_BIT | WAKE_BIT);
@@ -3291,7 +3292,7 @@ void ha_client_start(ha_state_cb_t cb, ha_brightness_cb_t bcb, ha_done_cb_t dcb,
     if (esp_timer_create(&ta, &s_nowifi_timer) == ESP_OK)
         esp_timer_start_once(s_nowifi_timer, (uint64_t)HA_WIFI_PORTAL_S * 1000000);
 
-    xTaskCreate(ha_task, "ha", 8192, NULL, 3, NULL);   /* also rebuilds the UI: 8 pages measured ~3.7 KB peak */
+    xTaskCreate(ha_task, "ha", BSP_HA_STACK, NULL, 3, NULL);   /* also rebuilds the UI: 8 pages measured ~3.7 KB peak */
 }
 
 void ha_client_todo_set(int page, int row, const char *uid, bool done)
