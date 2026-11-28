@@ -1,0 +1,20 @@
+menu "ha-screen"
+
+    choice HA_SCREEN_BOARD
+        prompt "Board"
+        default HA_SCREEN_BOARD_WAVESHARE_C6_147 if IDF_TARGET_ESP32C6
+        default HA_SCREEN_BOARD_THINGPULSE_EPULSE_35 if IDF_TARGET_ESP32
+        help
+            The board the firmware is built for. Each board has its own chip, so the choice
+            follows the target (idf.py set-target).
+
+        config HA_SCREEN_BOARD_WAVESHARE_C6_147
+            bool "Waveshare ESP32-C6-Touch-LCD-1.47"
+            depends on IDF_TARGET_ESP32C6
+
+        config HA_SCREEN_BOARD_THINGPULSE_EPULSE_35
+            bool "ThingPulse ePulse Feather + 3.5\" display FeatherWing"
+            depends on IDF_TARGET_ESP32
+    endchoice
+
+endmenu

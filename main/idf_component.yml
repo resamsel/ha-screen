@@ -4,4 +4,12 @@ dependencies:
   espressif/esp_lcd_touch: "^1.1.2"
   espressif/esp_lvgl_port: "^2.5.0"
   espressif/button: "^4.1.0"
-  espressif/esp_websocket_client: "^1.2.3"
+  espressif/esp_websocket_client: "^1.2.3"  # ThingPulse ePulse Feather + 3.5" FeatherWing only
+  espressif/esp_lcd_touch_ft5x06:
+    version: "^1.0.7"
+    rules:
+      - if: "target == esp32"
+  atanisoft/esp_lcd_ili9488:
+    version: "^1.0.10"
+    rules:
+      - if: "target == esp32"
