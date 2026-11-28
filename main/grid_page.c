@@ -1,0 +1,44 @@
+#include <string.h>
+#include "grid.h"
+#include "grid_page.h"
+
+#if LAYOUT_GRID
+int grid_page_blocks(const layout_page_t *pg, int screen_w, int screen_h, grid_block_t out[LAYOUT_MAX_ROWS])
+{
+    grid_size_t sz[LAYOUT_MAX_CARDS];
+    grid_rect_t r[LAYOUT_MAX_CARDS];
+    memset(out, 0, sizeof(grid_block_t) * LAYOUT_MAX_ROWS);
+    int n = pg->ncards > LAYOUT_MAX_CARDS ? LAYOUT_MAX_CARDS : pg->ncards;
+    for (int k = 0; k < n; k++) sz[k] = (grid_size_t){ pg->cards[k].cols, pg->cards[k].rows };
+    int kept = grid_place(sz, n, screen_w, screen_h, r);
+    for (int k = 0; k < kept; k++) {
+        const layout_card_t *c = &pg->cards[k];
+        int h = r[k].y2 - r[k].y1 + 1;
+        for (int j = 0; j < c->n && c->first + j < LAYOUT_MAX_ROWS; j++) {
+            grid_block_t *o = &out[c->first + j];
+            o->x1 = r[k].x1;
+            o->x2 = r[k].x2;
+            o->y1 = r[k].y1 + j * h / c->n;
+            o->y2 = j == c->n - 1 ? r[k].y2 : r[k].y1 + (j + 1) * h / c->n - 1;
+            o->shown = true;
+        }
+    }
+    return kept;
+}
+#endif
+
+int grid_text_step(int block_w, int block_h, int need_w, int need_h)
+{
+    if (need_w <= 0 || need_h <= 0) return 0;
+    if (block_w >= 2 * need_w && block_h >= 2 * need_h) return 2;
+    if (block_w >= need_w * 3 / 2 && block_h >= need_h * 3 / 2) return 1;
+    return 0;
+}
+
+bool grid_text_is_numeric(const char *s)
+{
+    if (!s || !*s) return false;
+    for (; *s; s++)
+        if (!strchr("0123456789 .,-+%:/", *s)) return false;
+    return true;
+}
