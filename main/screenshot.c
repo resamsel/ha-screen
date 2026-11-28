@@ -95,7 +95,12 @@ static void task(void *arg)
     for (;;)
         if (port_read(&c, portMAX_DELAY) != 1) continue;
         else if (c == 's' || c == 'S') take(c == 'S');
-        else if (c >= '0' && c <= '9' && s_page && lvgl_port_lock(0)) { s_page(c - '0'); lvgl_port_unlock(); }
+        else if (c >= '0' && c <= '9') {   /* page 0..9, or two digits sent together (10, 11, ...) */
+            int pg = c - '0';
+            uint8_t d;
+            if (port_read(&d, pdMS_TO_TICKS(100)) == 1 && d >= '0' && d <= '9') pg = pg * 10 + d - '0';
+            if (s_page && lvgl_port_lock(0)) { s_page(pg); lvgl_port_unlock(); }
+        }
         else if (c == 'V') {              /* V<n>: show dashboard view n (0 = first) */
             if (port_read(&c, pdMS_TO_TICKS(500)) == 1 && c >= '0' && c <= '9'
                 && s_view && lvgl_port_lock(0)) { s_view(c - '0'); lvgl_port_unlock(); }
