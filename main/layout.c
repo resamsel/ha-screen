@@ -339,6 +339,70 @@ bool layout_cond_true(const layout_cond_t *c, const char *state)
     return c->op == LAYOUT_COND_NOT ? !match : match;
 }
 
+#if LAYOUT_GRID
+/* Drops the items with !keep_item[i] and the cards with !keep_card[k], in place (a page is a few
+ * KB: no copies on the task stack). A kept card whose items are all gone stays as an empty spot. */
+static void page_compact(layout_page_t *pg, const bool *keep_item, const bool *keep_card)
+{
+    int w = 0, wc = 0;
+    for (int k = 0; k < pg->ncards; k++) {
+        layout_card_t c = pg->cards[k];
+        if (!keep_card[k]) continue;
+        int first = w;
+        for (int i = c.first; i < c.first + c.n && i < pg->count; i++)
+            if (keep_item[i]) { if (w != i) pg->items[w] = pg->items[i]; w++; }
+        c.first = first;
+        c.n = w - first;
+        pg->cards[wc++] = c;
+    }
+    for (int i = w; i < LAYOUT_MAX_ROWS; i++) memset(&pg->items[i], 0, sizeof(layout_item_t));
+    for (int k = wc; k < LAYOUT_MAX_CARDS; k++) memset(&pg->cards[k], 0, sizeof(layout_card_t));
+    pg->count = w;
+    pg->ncards = wc;
+    if (w) pg->kind = pg->items[0].kind;
+}
+
+/* Moves the pages with keep_page[p] to the front, in place; returns how many */
+static int pages_compact(ha_layout_t *l, const bool *keep_page)
+{
+    int np = 0;
+    for (int p = 0; p < l->count; p++) {
+        if (!keep_page[p]) continue;
+        if (np != p) memmove(&l->pages[np], &l->pages[p], sizeof(layout_page_t));
+        np++;
+    }
+    for (int p = np; p < LAYOUT_MAX_PAGES; p++) memset(&l->pages[p], 0, sizeof(layout_page_t));
+    l->count = np;
+    return np;
+}
+
+static bool page_has_visible(const layout_page_t *pg, layout_mask_t true_mask)
+{
+    if (pg->cond & ~true_mask) return false;
+    for (int k = 0; k < pg->ncards; k++)
+        if (!(pg->cards[k].cond & ~true_mask) && pg->cards[k].n) return true;
+    return false;
+}
+
+int layout_visible(ha_layout_t *l, layout_mask_t true_mask)
+{
+    bool keep_page[LAYOUT_MAX_PAGES] = { false }, any = false;
+    for (int p = 0; p < l->count; p++) any |= keep_page[p] = page_has_visible(&l->pages[p], true_mask);
+    if (!any) {                      /* all hidden: keep the first page as it is */
+        if (l->count) { keep_page[0] = true; return pages_compact(l, keep_page); }
+        return 0;
+    }
+    for (int p = 0; p < l->count; p++) {
+        if (!keep_page[p]) continue;
+        layout_page_t *pg = &l->pages[p];
+        bool keep_item[LAYOUT_MAX_ROWS], keep_card[LAYOUT_MAX_CARDS];
+        for (int i = 0; i < LAYOUT_MAX_ROWS; i++) keep_item[i] = true;
+        for (int k = 0; k < pg->ncards; k++) keep_card[k] = !(pg->cards[k].cond & ~true_mask);
+        page_compact(pg, keep_item, keep_card);
+    }
+    return pages_compact(l, keep_page);
+}
+#else
 int layout_visible(ha_layout_t *l, layout_mask_t true_mask)
 {
     int np = 0;
@@ -357,6 +421,7 @@ int layout_visible(ha_layout_t *l, layout_mask_t true_mask)
     l->count = np;
     return np;
 }
+#endif
 
 /* Fills *pg from one section; returns false if nothing usable. */
 /* Fills *pg from one section: every supported card becomes one item (block) with its own
@@ -744,6 +809,18 @@ bool layout_sanitize(ha_layout_t *l)
     for (int p = 0; ok && p < l->count; p++) {
         layout_page_t *pg = &l->pages[p];
         if (pg->count < 1 || pg->count > LAYOUT_MAX_ROWS) { ok = false; break; }
+#if LAYOUT_GRID
+        if (pg->ncards > LAYOUT_MAX_CARDS || pg->span < 1 || pg->span > 4) { ok = false; break; }
+        int sum = 0;
+        for (int k = 0; ok && k < pg->ncards; k++) {
+            layout_card_t *c = &pg->cards[k];
+            if (c->first != sum) ok = false;
+            sum += c->n;
+            c->cols = c->cols < 1 ? 1 : c->cols > GRID_COLS ? GRID_COLS : c->cols;
+            c->rows = c->rows < 1 ? 1 : c->rows > GRID_MAX_ROWS ? GRID_MAX_ROWS : c->rows;
+        }
+        if (!ok || sum != pg->count) { ok = false; break; }
+#endif
         for (int i = 0; i < pg->count; i++)
             if (pg->items[i].kind > (LAYOUT_GRID ? LAYOUT_HEADING : LAYOUT_TODO)) pg->items[i].kind = LAYOUT_VALUES;
         pg->kind = pg->items[0].kind;   /* kind of the first card */
@@ -788,11 +865,35 @@ bool layout_sanitize(ha_layout_t *l)
     for (int p = 0; ok && p < l->count; p++) {
         l->pages[p].cond &= used;
         for (int i = 0; i < l->pages[p].count; i++) l->pages[p].items[i].cond &= used;
+#if LAYOUT_GRID
+        for (int k = 0; k < l->pages[p].ncards; k++) l->pages[p].cards[k].cond &= used;
+#endif
     }
     if (!ok) memset(l, 0, sizeof(*l));
     return ok;
 }
 
+static bool item_checked(const layout_item_t *it, bool (*keep)(const char *entity, layout_kind_t kind, void *ctx), void *ctx)
+{
+    return it->kind == LAYOUT_CLOCK || it->kind == LAYOUT_HEADING || (it->image && !it->entity[0]) ||   /* nothing to check */
+           keep(it->entity, it->image && it->kind == LAYOUT_PICTURE ? LAYOUT_VALUES : it->kind, ctx);
+}
+
+#if LAYOUT_GRID
+int layout_filter(ha_layout_t *l, bool (*keep)(const char *entity, layout_kind_t kind, void *ctx), void *ctx)
+{
+    bool keep_page[LAYOUT_MAX_PAGES] = { false };
+    for (int p = 0; p < l->count; p++) {
+        layout_page_t *pg = &l->pages[p];
+        bool keep_item[LAYOUT_MAX_ROWS], keep_card[LAYOUT_MAX_CARDS];
+        for (int i = 0; i < pg->count; i++) keep_item[i] = item_checked(&pg->items[i], keep, ctx);
+        for (int k = 0; k < LAYOUT_MAX_CARDS; k++) keep_card[k] = true;
+        page_compact(pg, keep_item, keep_card);
+        keep_page[p] = pg->count > 0;
+    }
+    return pages_compact(l, keep_page);
+}
+#else
 int layout_filter(ha_layout_t *l, bool (*keep)(const char *entity, layout_kind_t kind, void *ctx), void *ctx)
 {
     int np = 0;
@@ -800,8 +901,7 @@ int layout_filter(ha_layout_t *l, bool (*keep)(const char *entity, layout_kind_t
         layout_page_t pg = l->pages[p];
         int n = 0;
         for (int i = 0; i < pg.count; i++)
-            if (pg.items[i].kind == LAYOUT_CLOCK || pg.items[i].kind == LAYOUT_HEADING || (pg.items[i].image && !pg.items[i].entity[0]) ||   /* nothing to check */
-                keep(pg.items[i].entity, pg.items[i].image && pg.items[i].kind == LAYOUT_PICTURE ? LAYOUT_VALUES : pg.items[i].kind, ctx)) pg.items[n++] = pg.items[i];
+            if (item_checked(&pg.items[i], keep, ctx)) pg.items[n++] = pg.items[i];
         for (int i = n; i < LAYOUT_MAX_ROWS; i++) memset(&pg.items[i], 0, sizeof(layout_item_t));
         pg.count = n;
         if (n) { pg.kind = pg.items[0].kind; l->pages[np++] = pg; }
@@ -810,6 +910,7 @@ int layout_filter(ha_layout_t *l, bool (*keep)(const char *entity, layout_kind_t
     l->count = np;
     return np;
 }
+#endif
 
 int layout_parse_dashboards(const char *msg, const char *cur, layout_view_t *out, int max, int *current)
 {
