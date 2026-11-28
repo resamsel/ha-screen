@@ -196,7 +196,7 @@ static uint8_t s_rot = 0;          /* display rotation (lv_disp_rot_t: 0, 90, 18
 static bool s_auto_rot = false;    /* follow the board's physical orientation (IMU), kept in NVS */
 static bool s_autorot_pending;     /* switched here, not yet confirmed by HA */
 static void ha_autorot_changed(bool on);
-static bool s_motion_wake = true;  /* IMU: pick up to wake, face down to sleep (issue #58), NVS "motion" */
+static bool s_motion_wake = BSP_HAS_IMU;  /* IMU: pick up to wake, face down to sleep (issue #58), NVS "motion" */
 static bool s_motion_pending;      /* switched here, not yet confirmed by HA */
 static bool s_face_down;           /* lying face down (held for IMU_HOLD_MS) */
 static void ha_motion_changed(bool on);
@@ -318,6 +318,7 @@ void app_main(void)
             if (nvs_get_u8(nv, "rot", &rot) == ESP_OK && rot <= LV_DISP_ROT_270 && (rot & 1) == (land ? 1 : 0)) s_rot = rot;
             if (nvs_get_u8(nv, "auto_rot", &ar) == ESP_OK) s_auto_rot = ar;
             if (nvs_get_u8(nv, "motion", &ar) == ESP_OK) s_motion_wake = ar;
+            if (!BSP_HAS_IMU) s_auto_rot = s_motion_wake = false;   /* nothing to follow */
             if (nvs_get_u8(nv, "saver", &ar) == ESP_OK) s_saver = ar;
             size_t tlen = sizeof(s_ha_theme);   /* HA theme colours (issue #51) */
             if (nvs_get_blob(nv, "theme", &s_ha_theme, &tlen) != ESP_OK || tlen != sizeof(s_ha_theme)) memset(&s_ha_theme, 0, sizeof(s_ha_theme));
@@ -4172,8 +4173,10 @@ static void cfg_build_screen(void)
         cfg_segmented("Dark", "Light", s_theme_known ? s_light : -1, theme_seg_cb);
         cfg_caption("Orientation");
         cfg_segmented("Portrait", "Landscape", s_auto_rot ? -1 : s_landscape, orient_seg_cb);
+#if BSP_HAS_IMU
         cfg_toggle("Auto-rotate", s_auto_rot, auto_rot_cb);
         cfg_toggle("Wake on pick-up", s_motion_wake, motion_cb);
+#endif
         break;
     case CS_PRES:
         cfg_toggle("On", s_pres_on, pres_toggle_cb);
@@ -5255,6 +5258,7 @@ static void motion_apply(void *arg)
 /* Network task: the motion wake helper's state */
 static void ha_motion_changed(bool on)
 {
+    if (!BSP_HAS_IMU) return;   /* no IMU: the helper changes nothing */
     if (!lvgl_port_lock(0)) return;
     if (!s_motion_pending) lv_async_call(motion_apply, (void *)(intptr_t)on);
     lvgl_port_unlock();
@@ -5273,6 +5277,7 @@ static void autorot_apply(void *arg)
 /* Network task: the auto-rotate helper's state */
 static void ha_autorot_changed(bool on)
 {
+    if (!BSP_HAS_IMU) return;   /* no IMU: the helper changes nothing */
     if (!lvgl_port_lock(0)) return;
     if (!s_autorot_pending) lv_async_call(autorot_apply, (void *)(intptr_t)on);
     lvgl_port_unlock();
