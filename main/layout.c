@@ -184,6 +184,86 @@ static layout_mask_t cond_list(ha_layout_t *l, const cJSON *list, int idx)
     return m;
 }
 
+
+#if LAYOUT_GRID
+#include "grid.h"
+
+/* HA's default grid size per card type, from the frontend's getGridOptions()
+ * (home-assistant/frontend 20261028.8, src/panels/lovelace/cards/hui-*-card.ts; cards without it
+ * get DEFAULT_GRID_SIZE = 12 x auto). rows 0 = "auto": resolved by auto_rows(). */
+static void grid_default(const cJSON *card, const char *ct, int *cols, int *rows)
+{
+    *cols = 12; *rows = 0;
+    if (!ct) return;
+    if (!strcmp(ct, "tile")) { *cols = 6; *rows = 1; }
+    else if (!strcmp(ct, "entity") || !strcmp(ct, "sensor")) { *cols = 6; *rows = 2; }
+    else if (!strcmp(ct, "button")) {
+        bool icon = !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(card, "show_icon"));
+        bool name = !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(card, "show_name"));
+        bool state = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(card, "show_state"));
+        if (icon && (name || state)) { *cols = 6; *rows = 2; } else { *cols = 3; *rows = 1; }
+    } else if (!strcmp(ct, "thermostat")) { *cols = 12; *rows = 5; }
+    else if (!strcmp(ct, "calendar")) { *cols = 12; *rows = 6; }
+    else if (!strcmp(ct, "clock")) {
+        const char *st = str(card, "clock_style"), *sz = str(card, "clock_size");
+        bool analog = st && !strcmp(st, "analog");
+        int big = sz && !strcmp(sz, "large") ? 2 : sz && !strcmp(sz, "medium") ? 1 : 0;
+        *cols = 6;
+        *rows = analog ? 2 + big : (big ? 2 : 1);
+    } else if (!strcmp(ct, "weather-forecast")) {
+        bool cur = !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(card, "show_current"));
+        bool fc = !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(card, "show_forecast"));
+        const char *ft = str(card, "forecast_type");
+        *rows = 1 + cur + (fc ? 1 + (ft && !strcmp(ft, "daily")) : 0);
+    }
+}
+
+/* "auto" rows: the height the card's configuration needs (not live data), in whole rows */
+static int auto_rows(const char *ct, int n)
+{
+    if (!ct) return 3;
+    if (!strcmp(ct, "entities")) return (16 + 40 * n + GRID_GAP + GRID_ROW_H + GRID_GAP - 1) / (GRID_ROW_H + GRID_GAP);
+    if (!strcmp(ct, "glance")) return (16 + 72 * ((n + 3) / 4) + GRID_GAP + GRID_ROW_H + GRID_GAP - 1) / (GRID_ROW_H + GRID_GAP);
+    if (!strcmp(ct, "heading")) return 1;
+    if (!strcmp(ct, "gauge") || !strcmp(ct, "picture-entity") || !strcmp(ct, "picture-glance")) return 4;
+    if (!strcmp(ct, "history-graph") || !strcmp(ct, "statistics-graph") || !strcmp(ct, "light")) return 5;
+    if (!strcmp(ct, "media-control")) return 2;
+    if (!strcmp(ct, "todo-list")) return 6;
+    return 3;
+}
+
+/* a grid_options / layout_options value: >0 number, "full" (-1), else 0 = not given */
+static int grid_val(const cJSON *v, int mul)
+{
+    if (cJSON_IsString(v) && v->valuestring && !strcmp(v->valuestring, "full")) return -1;
+    if (cJSON_IsNumber(v) && v->valuedouble >= 1) return v->valuedouble * mul > 1000 ? 1000 : (int)(v->valuedouble * mul);
+    return 0;
+}
+
+static void grid_size_for(const cJSON *card, const char *ct, int n_items, int span, uint8_t *cols_out, uint8_t *rows_out)
+{
+    int cols, rows;
+    grid_default(card, ct, &cols, &rows);
+    const cJSON *go = cJSON_GetObjectItemCaseSensitive(card, "grid_options");
+    const cJSON *lo = cJSON_GetObjectItemCaseSensitive(card, "layout_options");
+    int gc = 0, gr = 0;
+    if (cJSON_IsObject(go)) {
+        gc = grid_val(cJSON_GetObjectItemCaseSensitive(go, "columns"), 1);
+        gr = grid_val(cJSON_GetObjectItemCaseSensitive(go, "rows"), 1);
+    }
+    if (cJSON_IsObject(lo)) {                       /* older 4-column units; grid_options wins */
+        if (!gc) gc = grid_val(cJSON_GetObjectItemCaseSensitive(lo, "grid_columns"), 3);
+        if (!gr) gr = grid_val(cJSON_GetObjectItemCaseSensitive(lo, "grid_rows"), 1);
+    }
+    if (gc) cols = gc;
+    if (gr > 0) rows = gr;
+    if (rows <= 0) rows = auto_rows(ct, n_items);
+    cols = cols < 0 ? GRID_COLS : (cols + span - 1) / span;
+    *cols_out = cols < 1 ? 1 : cols > GRID_COLS ? GRID_COLS : cols;
+    *rows_out = rows < 1 ? 1 : rows > GRID_MAX_ROWS ? GRID_MAX_ROWS : rows;
+}
+#endif
+
 /* A card with its visibility; a conditional card shows its card while its conditions hold */
 static void parse_card(const cJSON *card, int idx, layout_page_t *pg, ha_layout_t *l, layout_mask_t mask, int depth)
 {
@@ -199,6 +279,15 @@ static void parse_card(const cJSON *card, int idx, layout_page_t *pg, ha_layout_
     int before = pg->count;
     parse_card_body(card, idx, pg, l);
     for (int i = before; i < pg->count; i++) pg->items[i].cond = mask;
+#if LAYOUT_GRID
+    if (pg->count > before && pg->ncards < LAYOUT_MAX_CARDS) {
+        layout_card_t *c = &pg->cards[pg->ncards++];
+        c->first = before;
+        c->n = pg->count - before;
+        c->cond = mask;
+        grid_size_for(card, ct, c->n, pg->span, &c->cols, &c->rows);
+    }
+#endif
 }
 
 bool layout_cond_true(const layout_cond_t *c, const char *state)
@@ -256,6 +345,11 @@ static bool parse_section(const cJSON *sec, int idx, layout_page_t *pg, ha_layou
 
     memset(pg, 0, sizeof(*pg));
     pg->cond = cond_list(l, cJSON_GetObjectItemCaseSensitive(sec, "visibility"), idx);
+#if LAYOUT_GRID
+    const cJSON *cs = cJSON_GetObjectItemCaseSensitive(sec, "column_span");
+    int span = cJSON_IsNumber(cs) ? (int)cs->valuedouble : 1;
+    pg->span = span < 1 ? 1 : span > 4 ? 4 : span;
+#endif
     const cJSON *card;
     cJSON_ArrayForEach(card, cards) parse_card(card, idx, pg, l, 0, 0);
     return pg->count > 0;

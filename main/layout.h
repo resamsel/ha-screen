@@ -3,8 +3,24 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* LAYOUT_GRID: pages follow HA's card grid (ThingPulse board); the host tests set it with -D */
+#if !defined(LAYOUT_GRID) && defined(ESP_PLATFORM)
+#include "sdkconfig.h"
+#ifdef CONFIG_HA_SCREEN_BOARD_THINGPULSE_EPULSE_35
+#define LAYOUT_GRID 1
+#endif
+#endif
+#ifndef LAYOUT_GRID
+#define LAYOUT_GRID 0
+#endif
+
 #define LAYOUT_MAX_PAGES 12
+#if LAYOUT_GRID
+#define LAYOUT_MAX_ROWS  16     /* items per page */
+#define LAYOUT_MAX_CARDS 16     /* HA cards per page */
+#else
 #define LAYOUT_MAX_ROWS  4
+#endif
 #define LAYOUT_HOURS_DEFAULT 24
 #define LAYOUT_HOURS_MAX     168
 #define LAYOUT_STATS_HOURS_MAX (31 * 24)   /* statistics-graph: up to a month of long-term statistics */
@@ -98,6 +114,17 @@ typedef struct {
     layout_mask_t cond;     /* shown only while these conditions hold (0 = always) */
 } layout_item_t;
 
+#if LAYOUT_GRID
+/* One HA card of a section: its items and its size in HA's grid */
+typedef struct {
+    uint8_t first;          /* index of its first item in layout_page_t.items */
+    uint8_t n;              /* items of this card; 0 = empty spot (unsupported card) */
+    uint8_t cols;           /* on-screen grid columns 1..12 (column_span already applied) */
+    uint8_t rows;           /* whole grid rows >= 1 ("auto" already resolved) */
+    layout_mask_t cond;     /* shown only while these conditions hold (0 = always) */
+} layout_card_t;
+#endif
+
 typedef struct {
     layout_kind_t kind;     /* kind of the first card (pages may mix kinds: see items[].kind) */
     char title[32];         /* section heading, "" if none */
@@ -105,6 +132,11 @@ typedef struct {
     int count;
     layout_mask_t cond;     /* section visibility: the page is shown only while these hold */
     layout_item_t items[LAYOUT_MAX_ROWS];
+#if LAYOUT_GRID
+    uint8_t ncards;
+    uint8_t span;           /* the section's column_span, 1..4 */
+    layout_card_t cards[LAYOUT_MAX_CARDS];
+#endif
 } layout_page_t;
 
 typedef struct {
