@@ -23,3 +23,5 @@ gcc -std=c11 -Wall -Werror -I main -I $J main/theme.c $J/cJSON.c test/theme_test
 /tmp/theme_test
 gcc -std=c11 -Wall -Werror -I main main/curve.c test/curve_test.c -lm -o /tmp/curve_test
 /tmp/curve_test
+gcc -std=c11 -Wall -Werror -I main main/grid.c test/grid_test.c -o /tmp/grid_test
+/tmp/grid_test
