@@ -81,7 +81,12 @@
 
 /* OTA updates (issue #14): the firmware image the "Update" button on the panel's Firmware page
  * installs, and mdi_icons.bin next to it for the icons partition. A GitHub release's assets; the release workflow uploads it on each v* tag */
+#include "sdkconfig.h"
+#ifdef CONFIG_HA_SCREEN_BOARD_THINGPULSE_EPULSE_35   /* each board has its own release asset */
+#define HA_OTA_URL           "https://github.com/resamsel/ha-screen/releases/latest/download/ha-screen-thingpulse.bin"
+#else
 #define HA_OTA_URL           "https://github.com/resamsel/ha-screen/releases/latest/download/ha-screen.bin"
+#endif
 /* A newly installed image counts as good once it has run this long; a crash or reset before
  * that boots the previous one again */
 #define HA_OTA_CONFIRM_MS    60000
