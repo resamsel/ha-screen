@@ -26,8 +26,12 @@ not bigger content: cards are laid out the way HA's sections view lays them out.
 
 ## Anti-goals
 
-- Content growing to fill the bigger screen (huge values, huge icons). Text
-  stays at today's sizes, at most one step larger where a card has the room.
+- Content growing without limit to fill the bigger screen. Text starts at
+  today's sizes and may grow to at most 2–3× today's size when the card's block
+  has the room (e.g. a full-width tile or a tall gauge); a half-width tile keeps
+  today's size. Icons scale with their text. Font sizes stay within the fonts
+  built into the firmware (new, larger sizes are generated with
+  `tools/make_fonts.py` where needed).
 - A Waveshare board ever installing ThingPulse firmware, or the other way round.
 - Existing Waveshare boards no longer finding their updates.
 
