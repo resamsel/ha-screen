@@ -28,31 +28,31 @@ static void page_blocks_stack_items(void)
 {
     assert(parse_sections("[" SEC("{\"type\":\"history-graph\",\"entities\":[\"sensor.a\",\"sensor.b\",\"sensor.c\"]}") "]") == 1);
     assert(grid_page_blocks(&P, 320, 480, b) == 1);
-    BLK(0, 0, 0, 319, 103);
-    BLK(1, 0, 104, 319, 207);
-    BLK(2, 0, 208, 319, 311);
+    BLK(0, 0, 0, 319, 131);            /* {12,5}: 398 px, a third each */
+    BLK(1, 0, 132, 319, 264);
+    BLK(2, 0, 265, 319, 397);
 }
 
 static void page_blocks_empty_spot_and_cutoff(void)
 {
     assert(parse_sections("[" SEC(TILE("sensor.a") ",{\"type\":\"custom:x\",\"grid_options\":{\"columns\":6,\"rows\":2}}," TILE("sensor.b")) "]") == 1);
     assert(grid_page_blocks(&P, 320, 480, b) == 3);
-    BLK(0, 0, 0, 155, 55);
-    BLK(1, 0, 64, 155, 119);          /* the spot takes 164..319 of rows 0-1 */
+    BLK(0, 0, 0, 155, 72);
+    BLK(1, 0, 81, 155, 153);          /* the spot takes 164..319 of rows 0-1 */
     assert(parse_sections("[" SEC(FULL("sensor.1") "," FULL("sensor.2") "," FULL("sensor.3") "," FULL("sensor.4") ","
                                   FULL("sensor.5") "," FULL("sensor.6") "," FULL("sensor.7") "," FULL("sensor.8")) "]") == 1);
-    assert(grid_page_blocks(&P, 320, 480, b) == 7);
-    for (int i = 0; i < 7; i++) assert(b[i].shown);
-    assert(!b[7].shown);
+    assert(grid_page_blocks(&P, 320, 480, b) == 6);
+    for (int i = 0; i < 6; i++) assert(b[i].shown);
+    assert(!b[6].shown && !b[7].shown);
 }
 
 static void page_blocks_orientation_recut(void)
 {
     assert(parse_sections("[" SEC(FULL("sensor.1") "," FULL("sensor.2") "," FULL("sensor.3") "," FULL("sensor.4") ","
                                   FULL("sensor.5") "," FULL("sensor.6") "," FULL("sensor.7") "," FULL("sensor.8")) "]") == 1);
-    assert(grid_page_blocks(&P, 480, 320, b) == 5);
-    for (int i = 0; i < 5; i++) assert(b[i].shown && b[i].x2 == 479);
-    for (int i = 5; i < 8; i++) assert(!b[i].shown);
+    assert(grid_page_blocks(&P, 480, 320, b) == 4);
+    for (int i = 0; i < 4; i++) assert(b[i].shown && b[i].x2 == 479);
+    for (int i = 4; i < 8; i++) assert(!b[i].shown);
 }
 
 static void text_step(void)
@@ -85,14 +85,13 @@ static void fixture(void)
     assert(!strcmp(l.pages[0].title, "Living") && l.pages[0].ncards == 8 && l.pages[0].count == 7);
     assert(l.pages[1].ncards == 2 && l.pages[1].span == 2 && l.pages[1].cards[0].cols == 3 && l.pages[1].cards[1].cols == 12);
     assert(l.pages[2].ncards == 14 && l.pages[2].count == 16);
-    assert(grid_page_blocks(&l.pages[0], 320, 480, b) == 7);
-    BLK(0, 0, 0, 155, 55);             /* tile */
-    BLK(1, 164, 0, 319, 55);           /* tile */
-    BLK(2, 0, 64, 319, 119);           /* layout_options grid_columns 4 -> 12 */
-    BLK(3, 0, 128, 155, 247);          /* sensor graph 6x2 */
-    BLK(4, 164, 128, 319, 247);        /* entity 6x2; the custom card's spot is 0..155 of rows 4-5 */
-    BLK(5, 0, 384, 319, 439);          /* later heading, row 6 */
-    assert(!b[6].shown);               /* the last tile is cut off */
+    assert(grid_page_blocks(&l.pages[0], 320, 480, b) == 6);
+    BLK(0, 0, 0, 155, 72);             /* tile */
+    BLK(1, 164, 0, 319, 72);           /* tile */
+    BLK(2, 0, 81, 319, 153);           /* layout_options grid_columns 4 -> 12 */
+    BLK(3, 0, 162, 155, 316);          /* sensor graph 6x2 */
+    BLK(4, 164, 162, 319, 316);        /* entity 6x2; the custom card's spot is 0..155 of rows 4-5 */
+    assert(!b[5].shown && !b[6].shown); /* the later heading would need row 7: it and the last tile are cut off */
 }
 
 int main(void)

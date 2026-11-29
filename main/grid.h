@@ -11,8 +11,13 @@
 typedef struct { uint8_t cols, rows; } grid_size_t;          /* a card's size in grid units */
 typedef struct { int16_t x1, y1, x2, y2; } grid_rect_t;      /* inclusive pixel rectangle, 0,0 = top left of the grid */
 
-/* Whole rows that fit into screen_h */
+#define GRID_PORTRAIT_ROWS 6       /* portrait: 6 rows, stretched over the whole height */
+#define GRID_LANDSCAPE_ROWS 4      /* landscape: 4 rows, likewise */
+/* Whole rows that fit into screen_h at GRID_ROW_H + GRID_GAP */
 int grid_max_rows(int screen_h);
+/* Rows of the screen: GRID_PORTRAIT_ROWS / GRID_LANDSCAPE_ROWS (fewer on a very low screen); the rows are
+ * stretched so they fill the height exactly (no empty pixels at the bottom) */
+int grid_rows(int screen_w, int screen_h);
 /* Places cards[0..n) in order like HA's CSS grid (sparse auto-flow); returns how many are kept
  * (a prefix: the first card that would pass the bottom and every card after it are dropped).
  * out[i] is valid for i < kept. A card taller than the screen is clamped to it. */
