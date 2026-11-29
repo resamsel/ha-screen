@@ -467,7 +467,7 @@ static int s_ts, s_vs;
                                           * page dots float over it and fade out */
 #define DOTS_SHOW_MS 3000                /* page dots fade out this long after the last touch */
 #define PAGE_W     SCR_W
-#define SWIPE_MIN  40                    /* drag distance that flips the page */
+#define SWIPE_MIN  (LAYOUT_GRID ? 20 : 40)   /* drag distance that flips the page (ThingPulse: shorter) */
 static BSP_BIG_BSS ha_layout_t s_layout;                  /* pages from the HA dashboard (LVGL lock) */
 #define PAGE_COUNT (s_layout.count)
 #define KIND(pg, i)  (s_layout.pages[pg].items[i].kind)   /* each card is its own block */
@@ -4605,7 +4605,12 @@ static void edge_swipe_cb(lv_event_t *e)
         if (s_cfg_mode == CFG_BACK) {   /* a swipe to the right: one screen back */
             if (p.x - s_drag_start_x >= SWIPE_MIN && s_cfg_scr != CS_HOME) cfg_back();
         } else if (s_cfg_mode == CFG_VERTICAL) {
+#if LAYOUT_GRID   /* a short swipe is enough: 60 px down opens, 60 px up closes */
+            lv_coord_t dy = p.y - s_drag_start_y;
+            cfg_slide_to(s_cfg_open ? dy > -60 : dy >= 60);
+#else
             cfg_slide_to(lv_obj_get_y(s_cfg) > -CFG_H / 2);
+#endif
         }
     }
 }
