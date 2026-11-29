@@ -220,13 +220,13 @@ static void visible_flows_up(void)
     assert(layout_visible(&l, 0) == 1);
     assert(P.ncards == 2 && P.cards[0].first == 0 && !strcmp(P.items[0].entity, "sensor.b") && ranges_ok(&P));
     assert(place_page(&P, 320, 480, r) == 2 && r[0].x1 == 0);
-    /* 8 full-width rows: the 8th is cut off until one above it is hidden */
+    /* 7 full-width rows in portrait (6): the 7th is cut off until one above it is hidden */
     char buf[2048] = "[{\"type\":\"grid\",\"cards\":[{\"type\":\"tile\",\"entity\":\"sensor.h\",\"grid_options\":{\"columns\":12}," COND_A "}";
-    for (int i = 0; i < 7; i++) snprintf(buf + strlen(buf), sizeof buf - strlen(buf), ",{\"type\":\"tile\",\"entity\":\"sensor.t%d\",\"grid_options\":{\"columns\":12}}", i);
+    for (int i = 0; i < 6; i++) snprintf(buf + strlen(buf), sizeof buf - strlen(buf), ",{\"type\":\"tile\",\"entity\":\"sensor.t%d\",\"grid_options\":{\"columns\":12}}", i);
     strcat(buf, "]}]");
-    assert(parse_sections(buf) == 1 && P.ncards == 8 && place_page(&P, 320, 480, r) == 7);
-    assert(layout_visible(&l, 0) == 1 && P.ncards == 7 && place_page(&P, 320, 480, r) == 7);
-    assert(!strcmp(P.items[6].entity, "sensor.t6"));
+    assert(parse_sections(buf) == 1 && P.ncards == 7 && place_page(&P, 320, 480, r) == 6);
+    assert(layout_visible(&l, 0) == 1 && P.ncards == 6 && place_page(&P, 320, 480, r) == 6);
+    assert(!strcmp(P.items[5].entity, "sensor.t5"));
     /* everything hidden: the first page stays as it is */
     assert(parse_sections("[" SEC("{\"type\":\"tile\",\"entity\":\"sensor.a\"," COND_A "}") "]") == 1);
     assert(layout_visible(&l, 0) == 1 && P.ncards == 1 && P.count == 1);

@@ -51,7 +51,7 @@ once the board first reaches HA). The board re-reads it every minute and rebuild
 ### ThingPulse: HA's card grid
 
 On the ThingPulse a section's cards take the place HA's sections view gives them: 12 columns
-across the screen, rows of 56 px with 8 px gaps (7 rows in portrait, 5 in landscape). A card's
+across the screen and 6 rows in portrait (4 in landscape), stretched to fill the screen, with 8 px gaps. A card's
 size is its `grid_options` (or older `layout_options`), else HA's default for its type; `rows:
 auto` cards (entities, glance, ...) get the height their entities need. Cards flow left to
 right and wrap like in HA. A first heading is the page title; later headings are a full-width
