@@ -74,7 +74,7 @@ admin user; with any other token it skips them.
 
 Each board gets an ID from its MAC, e.g. `screen_a1b2c3`. Its name (e.g. `kitchen`; slugified
 like HA object IDs) is set in the setup portal; the text helper `input_text.screen_a1b2c3`, if
-it exists and isn't empty, overrides it. The name prefixes the board's own helpers:
+it exists and isn't empty, overrides it. The board creates that helper too (with its current name) when it creates its other helpers. The name prefixes the board's own helpers:
 
 | Entity (name `kitchen`)                     | Value                                         |
 |---------------------------------------------|-----------------------------------------------|

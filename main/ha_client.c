@@ -493,13 +493,14 @@ static void add_error(const char *fmt, ...)
  * kitchen_dashboard, ...). Until it's set the setup screen shows the helper to create.
  * The last name is kept in NVS so a slow HA at boot doesn't bring the setup screen back. */
 static char s_board_id[20];             /* screen_a1b2c3 */
+static int8_t s_name_has = -1;          /* name helper input_text.<board id>: 1 there, 0 missing, -1 not read yet */
 static char s_name_ent[48];             /* input_text.screen_a1b2c3 */
 static char s_board[32];                /* the name ("" = not set) */
 static char s_board_raw[32];            /* the name as typed in the setup portal */
 static bool s_name_push;                /* portal saved a name: write it to the HA helper */
 /* Bump when a firmware adds board helpers: boards set up before then create the new ones
  * once (2: night, night brightness, screen timeout, issue #17; 3: notification, issue #19; 4: auto-rotate, issue #42) */
-#define HELPERS_VERSION 7
+#define HELPERS_VERSION 8   /* 8: the name helper input_text.screen_xxxxxx */
 static bool s_mkhelp;                   /* portal saved: create the missing helpers once */
 static ha_local_cb_t s_local_cb;
 void ha_client_set_local_cb(ha_local_cb_t cb) { s_local_cb = cb; }
@@ -1231,6 +1232,7 @@ static void create_helpers(void)
 {
     bool any = false;
     for (int h = 0; h < H_COUNT; h++) any |= s_has[h] == 0;
+    any |= s_name_has == 0;
     if (!any || !s_board[0]) { s_mkhelp = false; goto done; }
     ha_local_t L = { .dark = true, .pres_secs = 10, .bri_pct = 100 };
     if (s_local_cb) s_local_cb(&L);
@@ -1251,6 +1253,15 @@ static void create_helpers(void)
     }
     const char *b = s_board;
     char body[320];
+    if (s_name_has == 0) {                /* input_text.<board id> = the board's name */
+        snprintf(body, sizeof(body), "\"type\":\"input_text/create\",\"name\":\"%s\",\"max\":32,\"icon\":\"mdi:monitor\",\"initial\":\"%s\"",
+                 s_board_id, s_board_raw[0] ? s_board_raw : s_board);
+        char *res = dash_ws_call(d, body);
+        bool ok = res && strstr(res, "\"success\":true");
+        ESP_LOGI(TAG, "helpers: create name %s = '%s': %s", s_name_ent, s_board_raw[0] ? s_board_raw : s_board, ok ? "ok" : res ? res : "no answer");
+        if (ok) { s_name_has = 1; if (s_name_push) name_push_done(); }   /* it starts with the name */
+        free(res);
+    }
     for (int h = 0; h < H_COUNT; h++) {
         if (s_has[h] != 0) continue;
         switch (h) {
@@ -1298,6 +1309,8 @@ static bool fetch_name(void)
     s_optional = true;
     int st = ha_request(HTTP_METHOD_GET, path, NULL, r);
     s_optional = false;
+    if (st == 200) s_name_has = 1;
+    else if (st == 404) s_name_has = 0;
     if (st == 404 && s_name_push) name_push_done();   /* no helper: nothing to write */
     if (st != 200) return false;          /* no helper (404) or no answer: keep the name */
     if (s_name_push) {
