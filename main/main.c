@@ -204,6 +204,9 @@ static bool s_saver;               /* clock screensaver instead of off at the ti
 static bool s_saver_pending;       /* switched here, not yet confirmed by HA */
 static void ha_saver_changed(bool on);
 static void saver_cb(lv_event_t *e);
+static bool s_show_fps;             /* LVGL's FPS / CPU label, NVS "fps" */
+static void fps_cb(lv_event_t *e);
+static void fps_apply(lv_timer_t *t);
 static void saver_weather(int key, const char *cond, const char *temp, const char *unit);
 static void saver_calendar(int key, const cal_event_t *ev, int n);
 static void motion_cb(lv_event_t *e);
@@ -338,6 +341,7 @@ void app_main(void)
             if (nvs_get_u8(nv, "motion", &ar) == ESP_OK) s_motion_wake = ar;
             if (!BSP_HAS_IMU) s_auto_rot = s_motion_wake = false;   /* nothing to follow */
             if (nvs_get_u8(nv, "saver", &ar) == ESP_OK) s_saver = ar;
+            if (nvs_get_u8(nv, "fps", &ar) == ESP_OK) s_show_fps = ar;
             size_t tlen = sizeof(s_ha_theme);   /* HA theme colours (issue #51) */
             if (nvs_get_blob(nv, "theme", &s_ha_theme, &tlen) != ESP_OK || tlen != sizeof(s_ha_theme)) memset(&s_ha_theme, 0, sizeof(s_ha_theme));
             if (nvs_get_u8(nv, "page", &page) == ESP_OK) s_boot_page = page;
@@ -366,6 +370,7 @@ void app_main(void)
         button_init();
         imu_init(i2c_bus_handle);
         lv_timer_create(settle_poll, 200, NULL);
+        lv_timer_create(fps_apply, 250, NULL);
         screen_init();   /* sets the backlight */
         lvgl_port_unlock();
     }
@@ -2794,14 +2799,22 @@ static void show_page(int page)
     if (!save) save = lv_timer_create(page_save_cb, 5000, NULL);
     lv_timer_reset(save);
     lv_timer_resume(save);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, s_strip);
-    lv_anim_set_exec_cb(&a, strip_anim_x);
-    lv_anim_set_values(&a, lv_obj_get_x(s_strip), -s_page * PAGE_W);
-    lv_anim_set_time(&a, 200);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-    lv_anim_start(&a);
+#ifndef BSP_PAGE_ANIM_MS
+#define BSP_PAGE_ANIM_MS 200
+#endif
+    if (BSP_PAGE_ANIM_MS == 0) {   /* slow display: one frame to the new page beats a stuttering slide */
+        lv_anim_del(s_strip, strip_anim_x);
+        lv_obj_set_x(s_strip, -s_page * PAGE_W);
+    } else {
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, s_strip);
+        lv_anim_set_exec_cb(&a, strip_anim_x);
+        lv_anim_set_values(&a, lv_obj_get_x(s_strip), -s_page * PAGE_W);
+        lv_anim_set_time(&a, BSP_PAGE_ANIM_MS);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_start(&a);
+    }
     apply_temp_theme(s_light);
     pic_report();
 }
@@ -3571,11 +3584,11 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text, lv_color_t colo
 #define CFG_H        SCR_H
 #define CFG_EDGE     24   /* a drag must start this close to the top edge to open */
 #define CFG_HDR_H    36
-enum { CS_HOME, CS_DISPLAY, CS_PRES, CS_NIGHT, CS_FW, CS_DASH, CS_VIEW, CS_SCRTO, CS_COUNT };
+enum { CS_HOME, CS_DISPLAY, CS_PRES, CS_NIGHT, CS_FW, CS_DASH, CS_VIEW, CS_SCRTO, CS_NET, CS_COUNT };
 static const char *const s_cfg_titles[CS_COUNT] = {
-    "Settings", "Display", "Presentation", "Night", "Firmware", "Dashboard", "View", "Turn off"};
+    "Settings", "Display", "Presentation", "Night", "Firmware", "Dashboard", "View", "Turn off", "Network"};
 static const uint8_t s_cfg_parent[CS_COUNT] = {
-    CS_HOME, CS_HOME, CS_HOME, CS_HOME, CS_HOME, CS_HOME, CS_HOME, CS_NIGHT};
+    CS_HOME, CS_HOME, CS_HOME, CS_HOME, CS_HOME, CS_HOME, CS_HOME, CS_NIGHT, CS_HOME};
 static lv_obj_t *s_cfg, *s_cfg_back, *s_cfg_title, *s_cfg_body;
 static int s_cfg_scr = CS_HOME;        /* kept across rebuilds */
 static char s_board_name[32];          /* from ha_setup, "" until known */
@@ -4249,10 +4262,11 @@ typedef struct {
     uint16_t pres_secs;
     uint8_t bri, night_pct;
     uint16_t timeout;
-    bool fw_avail, light, landscape, auto_rot, motion, saver, theme_known, busy, view_pending, refreshing, offline, pres_on, night, fw_busy;
+    bool fw_avail, light, landscape, auto_rot, motion, saver, theme_known, busy, view_pending, refreshing, offline, pres_on, night, fw_busy, setup_armed, fps;
     char board[32];
 } cfg_sig_t;
 static cfg_sig_t s_cfg_sig;
+static bool s_setup_armed;           /* Network: the setup button was tapped once */
 static bool s_cfg_built, s_cfg_queued;
 
 static uint32_t cfg_hash(uint32_t h, const layout_view_t *items, int n)
@@ -4270,9 +4284,10 @@ static void cfg_sig(cfg_sig_t *s)
     s->lists = cfg_hash(cfg_hash(2166136261u, s_views, s_nviews), s_dashes, s_ndash);
     s->pres_secs = s_pres_secs;
     s->bri = s_boot_bri; s->night_pct = s_night_pct; s->timeout = s_timeout_s;
-    s->light = s_light; s->landscape = s_landscape; s->auto_rot = s_auto_rot; s->motion = s_motion_wake; s->saver = s_saver; s->theme_known = s_theme_known;
+    s->light = s_light; s->landscape = s_landscape; s->auto_rot = s_auto_rot; s->motion = s_motion_wake; s->saver = s_saver; s->fps = s_show_fps; s->theme_known = s_theme_known;
     s->busy = s_busy; s->view_pending = s_view_pending; s->refreshing = s_refreshing;
     s->offline = s_offline_state; s->pres_on = s_pres_on; s->night = s_night; s->fw_busy = s_fw_busy; s->fw_avail = s_fw_avail;
+    s->setup_armed = s_setup_armed;
     snprintf(s->board, sizeof(s->board), "%s", s_board_name);
 }
 
@@ -4313,7 +4328,25 @@ static void cfg_build_home(void)
     if (s_pres_on) secs_text(b, sizeof(b), s_pres_secs);
     cfg_nav("Presentation", s_pres_on ? b : "Off", CS_PRES, true);
     cfg_nav("Night", s_night ? "On" : "Off", CS_NIGHT, true);
+    cfg_nav("Network", prov_ssid()[0] ? prov_ssid() : "-", CS_NET, true);
     cfg_nav("Firmware", s_fw_avail ? "Update available" : ota_version(), CS_FW, true);
+}
+
+/* Network: the second tap asks for the setup portal and restarts into it */
+static void setup_mode_cb(lv_event_t *e)
+{
+    (void)e;
+    if (!s_setup_armed) { s_setup_armed = true; cfg_update(); return; }
+    ESP_LOGI(TAG, "setup mode asked for from the config panel, restarting");
+    prov_request_portal("");
+    esp_restart();
+}
+
+/* The HA URL without its scheme */
+static const char *ha_host_text(void)
+{
+    const char *u = prov_url(), *h = strstr(u, "://");
+    return h ? h + 3 : u[0] ? u : "-";
 }
 
 static void cfg_build_screen(void)
@@ -4334,6 +4367,7 @@ static void cfg_build_screen(void)
         cfg_toggle("Auto-rotate", s_auto_rot, auto_rot_cb);
         cfg_toggle("Wake on pick-up", s_motion_wake, motion_cb);
 #endif
+        cfg_toggle("Show FPS", s_show_fps, fps_cb);
         break;
     case CS_PRES:
         cfg_toggle("On", s_pres_on, pres_toggle_cb);
@@ -4374,6 +4408,12 @@ static void cfg_build_screen(void)
         lv_obj_set_style_text_color(s_fw_status, COL_SEC(s_light), 0);
         lv_label_set_text_static(s_fw_status, s_fw_msg);
         if (!s_fw_timer) s_fw_timer = lv_timer_create(fw_poll, 250, NULL);
+        break;
+    case CS_NET:
+        cfg_value(cfg_row("Wi-Fi", NULL, NULL, true), prov_ssid()[0] ? prov_ssid() : "-", false);
+        cfg_value(cfg_row("HA host", NULL, NULL, true), ha_host_text(), false);
+        cfg_button(s_setup_armed ? "Tap again to restart" : LV_SYMBOL_SETTINGS " Setup mode", setup_mode_cb, true);
+        cfg_caption("Restarts into the setup portal to change Wi-Fi or Home Assistant.");
         break;
     case CS_DASH:
         for (int i = 0; i < s_ndash; i++) cfg_option(s_dashes[i].title, i == s_cur_dash, dash_pick_cb, i);
@@ -4452,6 +4492,7 @@ static void cfg_update(void)
 static void cfg_show(int scr)
 {
     s_cfg_scr = scr;
+    s_setup_armed = false;
     cfg_update();
 }
 
@@ -4873,11 +4914,11 @@ static void ha_update_done(bool ok, bool refresh)
 /* Network task: errors from the last poll */
 /* Setup screen (issue #24): while the board has no name, a full-screen note naming the HA
  * helper to create. Not clickable: taps still reach the screen below. */
-static lv_obj_t *s_setup;
+static lv_obj_t *s_setup, *s_setup_label;   /* the label: on ThingPulse child 0 is the background image */
 static void setup_note(const char *text)   /* NULL hides it; call with the LVGL lock */
 {
     if (!text) {
-        if (s_setup) { lv_obj_del(s_setup); s_setup = NULL; }
+        if (s_setup) { lv_obj_del(s_setup); s_setup = s_setup_label = NULL; }
     } else {
         if (!s_setup) {
             s_setup = lv_obj_create(lv_layer_top());
@@ -4887,7 +4928,7 @@ static void setup_note(const char *text)   /* NULL hides it; call with the LVGL 
             lv_obj_set_style_bg_opa(s_setup, LV_OPA_COVER, 0);
             lv_obj_set_style_pad_all(s_setup, 4, 0);   /* "screen_a1b2c3" fits 172 px */
             lv_obj_clear_flag(s_setup, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-            lv_obj_t *l = lv_label_create(s_setup);
+            lv_obj_t *l = s_setup_label = lv_label_create(s_setup);
             lv_obj_set_width(l, LV_PCT(100));
             lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
             lv_obj_set_style_text_color(l, lv_color_white(), 0);
@@ -4895,7 +4936,7 @@ static void setup_note(const char *text)   /* NULL hides it; call with the LVGL 
             lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_center(l);
         }
-        lv_label_set_text(lv_obj_get_child(s_setup, 0), text);
+        lv_label_set_text(s_setup_label, text);
     }
 }
 
@@ -5231,6 +5272,7 @@ static void orient_save(void)
         nvs_set_u8(nv, "auto_rot", s_auto_rot);
         nvs_set_u8(nv, "motion", s_motion_wake);
         nvs_set_u8(nv, "saver", s_saver);
+        nvs_set_u8(nv, "fps", s_show_fps);
         nvs_commit(nv);
         nvs_close(nv);
     }
@@ -5372,6 +5414,30 @@ static void motion_cb(lv_event_t *e)
     s_motion_pending = true;
     ha_client_set_motion_wake(s_motion_wake);
     screen_apply();
+    cfg_update();
+}
+
+/* LVGL's performance monitor (CONFIG_LV_USE_PERF_MONITOR) puts its label on the system
+ * layer when it first draws; it's always counted, only shown while "Show FPS" is on */
+static void fps_apply(lv_timer_t *t)
+{
+    (void)t;
+    lv_obj_t *sys = lv_layer_sys();
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(sys); i++) {
+        lv_obj_t *o = lv_obj_get_child(sys, i);
+        if (!lv_obj_check_type(o, &lv_label_class)) continue;
+        if (s_show_fps) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void fps_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_swiped) return;
+    s_show_fps = !s_show_fps;
+    orient_save();
+    fps_apply(NULL);
     cfg_update();
 }
 

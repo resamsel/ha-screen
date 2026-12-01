@@ -31,4 +31,7 @@
 #define BSP_TOUCH_SWAP_XY  0
 #define BSP_TOUCH_MIRROR_X 0
 #define BSP_TOUCH_MIRROR_Y 0
-#define BSP_LCD_PIXEL_CLOCK_HZ (27 * 1000 * 1000)
+/* write-only SPI through the GPIO matrix: 40 MHz (was 27). A full 18-bit frame still takes
+ * ~90 ms, so pages snap instead of sliding (BSP_PAGE_ANIM_MS) */
+#define BSP_LCD_PIXEL_CLOCK_HZ (40 * 1000 * 1000)
+#define BSP_PAGE_ANIM_MS 0
