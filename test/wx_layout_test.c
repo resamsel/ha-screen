@@ -27,7 +27,7 @@ static void fits_width(void)
                 wx_geom_t g = wx_layout(w, h, f, dw);
                 if (!g.big) continue;
                 assert(g.icon + 12 + dw[g.temp_font] + 40 <= w && g.icon % 2 == 0 && g.fc_icon % 2 == 0);
-                assert(g.icon + g.cond_h + (g.show_name ? 18 : 0) <= g.cur_h);
+                assert(g.icon + g.cond_h + (g.show_name ? 26 : 0) <= g.cur_h);
             }
 }
 static void forecast_text_tiers(void)

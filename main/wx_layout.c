@@ -7,7 +7,7 @@
 #define WX_GAP      12    /* between icon and temperature */
 #define WX_UNIT_W   40    /* room for the unit next to the temperature */
 #define WX_COND_BIG 220   /* current area this tall: condition in latin_36 */
-#define WX_NAME_H   18    /* name line on top */
+#define WX_NAME_H   26    /* name line above the icon row (latin_22) */
 #define FC_H_MIN    72
 #define FC_H_MAX    150
 #define FC_GAPS     16    /* FC_TOP + FC_BOTTOM in main.c */
