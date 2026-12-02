@@ -20,6 +20,9 @@ int grid_text_step(int block_w, int block_h, int need_w, int need_h);
 /* Big icon above the value (issue #96): its size (even) on a 2x-step tile of block_h px height
  * with room for it, else 0 (icon stays beside the value) */
 int grid_icon_above(int block_w, int block_h, int step);
+/* Glance cell (w x h px) holding text_h px of text: the icon size it gets (even): 96, 72 or 48
+ * when the cell has room, 24 when only the small one fits, else 0 (issue #96) */
+int grid_glance_icon(int w, int h, int text_h);
 /* Rounded screen corners: how far the corner arc (radius r) reaches in from the side edge at
  * dy px from the top or bottom edge (0 once dy >= r) */
 int grid_corner_dx(int r, int dy);

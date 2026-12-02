@@ -2208,8 +2208,14 @@ static void create_glance(lv_obj_t *page, int pg, int i)
     bool name = !(it->flags & LAYOUT_GLANCE_NO_NAME), state = !(it->flags & LAYOUT_GLANCE_NO_STATE);
     const lv_font_t *nf = &lv_font_latin_14, *sf = &lv_font_latin_16;
     lv_coord_t text = (name ? nf->line_height + 2 : 0) + (state ? sf->line_height : 0), ih = 0;
-    if (icon_slot(pg, i)) ih = h - 16 >= text + 4 + 2 * ICON_SIZE && w - 16 >= 2 * ICON_SIZE ? 2 * ICON_SIZE
-                             : h - 8 >= text + 2 + ICON_SIZE ? ICON_SIZE : 0;
+    if (icon_slot(pg, i)) {
+        ih = grid_glance_icon(w, h, text);
+        if (ih >= 72) {                   /* big cell: bigger text too, if the icon still fits then */
+            const lv_font_t *bn = &lv_font_latin_16, *bs = &lv_font_latin_22;
+            lv_coord_t bt = (name ? bn->line_height + 2 : 0) + (state ? bs->line_height : 0);
+            if (grid_glance_icon(w, h, bt) >= 72) { nf = bn; sf = bs; text = bt; ih = grid_glance_icon(w, h, bt); }
+        }
+    }
     lv_coord_t gap = ih ? 4 : 0, y = blk.y1 + (h - (ih + gap + text)) / 2;
     if (ih) {
         lv_obj_t *o = icon_create(page, pg, i, icon_color(), ih);
