@@ -12,7 +12,7 @@ typedef struct {
     int temp_font;      /* index into the clock fonts */
     int fc_icon;        /* forecast icon size (even) */
     int fc_colw;        /* narrowest forecast column */
-    int fc_big_text;    /* 1: forecast high latin_22, low and day latin_16 */
+    int fc_big_text;    /* forecast text: 0 latin 12/16/12, 1: 16/22/16, 2: 22/28/22 (day/high/low) */
     int show_name;      /* 1 when the name line fits on top */
 } wx_geom_t;
 

@@ -9,7 +9,7 @@
 #define WX_COND_H   40    /* condition / humidity line below */
 #define WX_NAME_H   18    /* name line on top */
 #define FC_H_MIN    72
-#define FC_H_MAX    130
+#define FC_H_MAX    150
 #define FC_GAPS     16    /* FC_TOP + FC_BOTTOM in main.c */
 
 static int clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -33,7 +33,7 @@ wx_geom_t wx_layout(int w, int h, int forecast, const int digit_w[WX_CLOCK_N])
     if (forecast) {
         g.fc_icon = clamp(g.fc_h - 66, 26, 64) & ~1;
         g.fc_colw = g.fc_icon + 12;
-        g.fc_big_text = g.fc_h >= 100;
+        g.fc_big_text = g.fc_h >= 110 ? 2 : g.fc_h >= 90 ? 1 : 0;
     }
     return g;
 }
