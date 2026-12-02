@@ -13,7 +13,7 @@ typedef struct {
     int fc_icon;        /* forecast icon size (even) */
     int fc_colw;        /* narrowest forecast column */
     int fc_big_text;    /* forecast text: 0 latin 12/16/12, 1: 16/22/16, 2: 22/28/22 (day/high/low) */
-    int cond_h;         /* condition line below the icon row (36: latin_28, 48: latin_36) */
+    int cond_h;         /* condition line below the icon row (28: latin_22, 36: latin_28) */
     int show_name;      /* 1 when the name line fits on top */
 } wx_geom_t;
 

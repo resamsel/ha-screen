@@ -1488,7 +1488,7 @@ static void create_weather(lv_obj_t *page, int pg, int i)
         lv_obj_set_style_text_font(t, WX_CLOCK[g.temp_font], 0);
         lv_obj_set_style_text_font(u, g.temp_font >= 6 ? &lv_font_latin_28 : &lv_font_latin_22, 0);
         lv_obj_set_style_text_font(hm, &lv_font_latin_22, 0);   /* drop symbol via the fallback */
-        lv_obj_set_style_text_font(c, g.cond_h >= 48 ? &lv_font_latin_36 : &lv_font_latin_28, 0);
+        lv_obj_set_style_text_font(c, g.cond_h >= 36 ? &lv_font_latin_28 : &lv_font_latin_22, 0);
         lv_obj_set_width(c, w - 2 * pad);
         lv_obj_set_style_text_align(c, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_font(n, &lv_font_latin_22, 0);
