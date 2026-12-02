@@ -1420,7 +1420,7 @@ static void wx_place_big(int pg, int i, int w, int h)
     lv_obj_set_pos(t, x + S + 12, ty);
     lv_obj_set_pos(u, x + S + 12 + tw + 3, ty + th / 8);
     lv_obj_set_pos(hm, x + S + 12, ty + th);
-    lv_obj_set_pos(c, WX_PAD, y0 + row + 2);
+    lv_obj_set_pos(c, WX_PAD, y0 + row - 6);   /* tucked up under the row */
 }
 
 static void wx_place(int pg, int i);
