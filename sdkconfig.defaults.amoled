@@ -1,0 +1,9 @@
+# Waveshare ESP32-C6-Touch-AMOLED-1.8 (ESP32-C6, 16 MB flash, no PSRAM). Same chip as the
+# LCD-1.47, so this file picks the board: tools/idf-amoled.sh passes it after sdkconfig.defaults.
+CONFIG_IDF_TARGET="esp32c6"
+CONFIG_HA_SCREEN_BOARD_WAVESHARE_C6_AMOLED_18=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.amoled.csv"
+CONFIG_LOG_COLORS=n

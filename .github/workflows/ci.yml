@@ -22,7 +22,7 @@ jobs:
     container: espressif/idf:v5.3.2
     strategy:
       matrix:
-        board: [waveshare, thingpulse]
+        board: [waveshare, thingpulse, amoled]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,7 +32,11 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           . $IDF_PATH/export.sh
-          if [ "${{ matrix.board }}" = thingpulse ]; then tools/idf-thingpulse.sh build; else idf.py build; fi
+          case "${{ matrix.board }}" in
+            thingpulse) tools/idf-thingpulse.sh build ;;
+            amoled)     tools/idf-amoled.sh build ;;
+            *)          idf.py build ;;
+          esac
           tools/package_release.sh ${{ matrix.board }} dist
       - uses: actions/upload-artifact@v4
         with:

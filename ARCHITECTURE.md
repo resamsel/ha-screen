@@ -43,6 +43,8 @@ flowchart TB
     subgraph BSP["Board support (components/esp_bsp/, chosen at build time)"]
         WS147["waveshare_c6_147<br/>ESP32-C6, 172×320 LCD<br/>JD9853 + AXS5106 touch,<br/>QMI8658 IMU"]
         TP["thingpulse_epulse_35<br/>ESP32, 320×480<br/>ILI9488 + FT5x06 touch"]
+        AM18["waveshare_c6_amoled_18<br/>ESP32-C6, 368×448 AMOLED<br/>CO5300/SH8601 + CST820/FT3168 touch,<br/>TCA9554 resets, QMI8658 IMU"]
+        COMMON["common<br/>QMI8658 driver (both C6 boards)"]
     end
 
     subgraph FLASH["Flash partitions"]
@@ -115,16 +117,16 @@ sequenceDiagram
 |---|---|---|
 | Entry point and UI | `main/main.c` | All LVGL widgets; runs page rendering, the config panel, gestures, night mode and the screensaver. Touches LVGL only with `lvgl_port_lock` held. |
 | HA client | `main/ha_client.c`, `main/dash_fetch.c` | One FreeRTOS task (`"ha"`). Owns all network I/O to HA: REST requests, short websocket sessions, the live `subscribe_entities` socket. Reports to the UI through `ha_client_set_*_cb` callbacks. |
-| Layout | `main/layout.c` | Parses a `lovelace/config` view into `ha_layout_t` (pages → cards → items). The `LAYOUT_GRID` build (ThingPulse) keeps HA's grid sizes. |
+| Layout | `main/layout.c` | Parses a `lovelace/config` view into `ha_layout_t` (pages → cards → items). The `LAYOUT_GRID` build (ThingPulse, AMOLED 1.8: `HA_SCREEN_GRID`) keeps HA's grid sizes; `HA_SCREEN_MAX_PAGES` caps the pages (4 on the AMOLED, no PSRAM). |
 | Grid | `main/grid.c`, `main/grid_page.c` | HA's sections-view grid (12 columns) → pixel blocks per card. |
 | Pure helpers | `cal_parse`, `curve`, `live`, `names`, `notify`, `screen`, `theme`, `icon_rule`, `imu`, `tz` | No I/O, no LVGL; built and run on the host by `test/run.sh`. |
 | Persistence | `provision.c` (NVS), `cache_store.c` / `layout_store.c` (`cache` partition) | Settings in NVS; last good layout and card data in flash so the board starts without HA. |
 | OTA | `main/ota.c` | Checks GitHub `releases/latest`; downloads in a dedicated *update mode* boot (more free heap for TLS), then rolls back unless confirmed after 60 s. |
 | Icons | `main/icons.c`, `tools/make_icons.py` | Material Design Icons in their own `icons` partition, mapped at boot. |
-| Board support | `components/esp_bsp/<board>/` | Same `bsp_*` API per board; `components/esp_bsp/CMakeLists.txt` picks the directory from the target / `HA_SCREEN_BOARD`. |
+| Board support | `components/esp_bsp/<board>/` | Same `bsp_*` API per board; `components/esp_bsp/CMakeLists.txt` picks the directory from the target / `HA_SCREEN_BOARD`, plus `common/` (the QMI8658 IMU driver). A board's `bsp_board.h` can also set UI hints: `BSP_UI_SCALE` (config text size), `BSP_CORNER_R` / `BSP_CORNER_PAD` (rounded screen corners), `BSP_EVEN_AREAS` (panels that need even flush areas). |
 | Panel drivers | `components/esp_lcd_jd9853/`, `components/esp_lcd_touch_axs5106/` | Local drivers for the LCD-1.47; the other boards use managed components (`main/idf_component.yml`). |
 | Legacy | `components/lvgl_ui/` | Waveshare demo tiles; not used by the firmware. |
-| Tooling | `tools/` | Board build wrappers (`idf-thingpulse.sh`), asset generators, `screenshot.py`, `package_release.sh`. |
+| Tooling | `tools/` | Board build wrappers (`idf-thingpulse.sh`, `idf-amoled.sh`), asset generators, `screenshot.py`, `package_release.sh`. |
 | Tests | `test/*.c`, `test/e2e/` | Host unit tests for the pure modules; pytest end-to-end tests drive a real board over serial. |
 
 ## Boards
@@ -135,5 +137,6 @@ One source tree, one firmware image per board. The board is a build-time choice:
 |---|---|---|---|
 | Waveshare ESP32-C6-Touch-LCD-1.47 | `esp32c6` | `waveshare_c6_147` | `sdkconfig.defaults`, `partitions.csv` |
 | ThingPulse ePulse Feather + 3.5" wing | `esp32` | `thingpulse_epulse_35` | `sdkconfig.defaults.esp32`, `partitions.thingpulse.csv` |
+| Waveshare ESP32-C6-Touch-AMOLED-1.8 | `esp32c6` | `waveshare_c6_amoled_18` | `sdkconfig.defaults` + `sdkconfig.defaults.amoled`, `partitions.amoled.csv` |
 
 Build commands and flashing are in [docs/development.md](docs/development.md).

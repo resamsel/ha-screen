@@ -1,0 +1,10 @@
+# Name,   Type, SubType, Offset,   Size,     Flags
+# Waveshare ESP32-C6-Touch-AMOLED-1.8 (16 MB): like partitions.thingpulse.csv (grid layout cache),
+# with the room the bigger flash gives: 4 MB OTA slots.
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+ota_0,    app,  ota_0,   0x10000,  0x400000,
+ota_1,    app,  ota_1,   0x410000, 0x400000,
+icons,    data, 0x41,    0x810000, 0x250000,
+cache,    data, 0x40,    0xA60000, 0x50000,
+otadata,  data, ota,     0xAB0000, 0x2000,

@@ -1,13 +1,16 @@
 # ha-screen
 
-Home Assistant display for two boards:
+Home Assistant display for three boards:
 
 - **Waveshare ESP32-C6-Touch-LCD-1.47** (172x320): a page shows its cards stacked in portrait,
   side by side in landscape.
 - **ThingPulse ePulse Feather + 3.5" display/capacitive touch FeatherWing** (ESP32, 320x480): a
-  page follows HA's own card grid (see *ThingPulse: HA's card grid* below).
+  page follows HA's own card grid (see *ThingPulse and AMOLED 1.8: HA's card grid* below).
+- **Waveshare ESP32-C6-Touch-AMOLED-1.8** (368x448 AMOLED): HA's card grid like the ThingPulse,
+  up to 4 pages (no PSRAM for more).
 
-Each board has its own firmware and release file (`ha-screen.bin`, `ha-screen-thingpulse.bin`);
+Each board has its own firmware and release file (`ha-screen.bin`, `ha-screen-thingpulse.bin`,
+`ha-screen-amoled.bin`);
 building and flashing are in `docs/development.md` ("Boards").
 Settings (HA URL, settings entities, poll interval, graph style) are in `main/config.h`.
 
@@ -46,11 +49,11 @@ once the board first reaches HA). The board re-reads it every minute and rebuild
 - icons on tiles, sensor graphs and buttons, as in HA: the card's `icon`, else the entity's,
   else HA's icon for its integration, device class or domain (`show_icon: false` hides it).
   All Material Design Icons are built in (`tools/make_icons.py` -> `main/mdi_icons.bin`)
-- up to 8 pages; anything else (other cards, missing or non-numeric entities) is skipped
+- up to 8 pages (AMOLED 1.8: 4); anything else (other cards, missing or non-numeric entities) is skipped
 
-### ThingPulse: HA's card grid
+### ThingPulse and AMOLED 1.8: HA's card grid
 
-On the ThingPulse a section's cards take the place HA's sections view gives them: 12 columns
+On the ThingPulse and the AMOLED 1.8 a section's cards take the place HA's sections view gives them: 12 columns
 across the screen and 6 rows in portrait (4 in landscape), stretched to fill the screen, with 8 px gaps. A card's
 size is its `grid_options` (or older `layout_options`), else HA's default for its type; `rows:
 auto` cards (entities, glance, ...) get the height their entities need. Cards flow left to

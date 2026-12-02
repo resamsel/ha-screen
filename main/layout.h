@@ -3,10 +3,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* LAYOUT_GRID: pages follow HA's card grid (ThingPulse board); the host tests set it with -D */
+/* LAYOUT_GRID: pages follow HA's card grid (ThingPulse, AMOLED 1.8); the host tests set it with -D */
 #if !defined(LAYOUT_GRID) && defined(ESP_PLATFORM)
 #include "sdkconfig.h"
-#ifdef CONFIG_HA_SCREEN_BOARD_THINGPULSE_EPULSE_35
+#ifdef CONFIG_HA_SCREEN_GRID
 #define LAYOUT_GRID 1
 #endif
 #endif
@@ -14,7 +14,11 @@
 #define LAYOUT_GRID 0
 #endif
 
+#ifdef CONFIG_HA_SCREEN_MAX_PAGES
+#define LAYOUT_MAX_PAGES CONFIG_HA_SCREEN_MAX_PAGES   /* per board (main/Kconfig.projbuild) */
+#else
 #define LAYOUT_MAX_PAGES 12
+#endif
 #if LAYOUT_GRID
 #define LAYOUT_MAX_ROWS  16     /* items per page */
 #define LAYOUT_MAX_CARDS 16     /* HA cards per page */

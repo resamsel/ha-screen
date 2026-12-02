@@ -5,16 +5,35 @@ menu "ha-screen"
         default HA_SCREEN_BOARD_WAVESHARE_C6_147 if IDF_TARGET_ESP32C6
         default HA_SCREEN_BOARD_THINGPULSE_EPULSE_35 if IDF_TARGET_ESP32
         help
-            The board the firmware is built for. Each board has its own chip, so the choice
-            follows the target (idf.py set-target).
+            The board the firmware is built for. The default follows the target (idf.py
+            set-target); the AMOLED board shares the C6 with the LCD-1.47, so its build sets it
+            (sdkconfig.defaults.amoled, tools/idf-amoled.sh).
 
         config HA_SCREEN_BOARD_WAVESHARE_C6_147
             bool "Waveshare ESP32-C6-Touch-LCD-1.47"
+            depends on IDF_TARGET_ESP32C6
+
+        config HA_SCREEN_BOARD_WAVESHARE_C6_AMOLED_18
+            bool "Waveshare ESP32-C6-Touch-AMOLED-1.8"
             depends on IDF_TARGET_ESP32C6
 
         config HA_SCREEN_BOARD_THINGPULSE_EPULSE_35
             bool "ThingPulse ePulse Feather + 3.5\" display FeatherWing"
             depends on IDF_TARGET_ESP32
     endchoice
+
+    config HA_SCREEN_GRID
+        bool
+        default y if HA_SCREEN_BOARD_THINGPULSE_EPULSE_35 || HA_SCREEN_BOARD_WAVESHARE_C6_AMOLED_18
+        help
+            Pages follow HA's card grid (the bigger screens); otherwise cards are stacked.
+
+    config HA_SCREEN_MAX_PAGES
+        int
+        default 4 if HA_SCREEN_BOARD_WAVESHARE_C6_AMOLED_18
+        default 12
+        help
+            Pages kept from a dashboard view. The layout is held in static RAM (three copies) and
+            grows with this; the AMOLED 1.8 has the card grid but no PSRAM, so it keeps fewer.
 
 endmenu

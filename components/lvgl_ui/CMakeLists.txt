@@ -1,5 +1,5 @@
-# Waveshare demo UI (unused by main/); it needs the QMI8658, so it is left out on boards without one
-if(IDF_TARGET STREQUAL "esp32")
+# Waveshare demo UI (unused by main/), written for the LCD-1.47's drivers: left out on the other boards
+if(IDF_TARGET STREQUAL "esp32" OR CONFIG_HA_SCREEN_BOARD_WAVESHARE_C6_AMOLED_18)
     idf_component_register()
     return()
 endif()
