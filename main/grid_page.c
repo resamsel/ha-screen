@@ -35,6 +35,13 @@ int grid_text_step(int block_w, int block_h, int need_w, int need_h)
     return 0;
 }
 
+int grid_icon_above(int block_w, int block_h, int step)
+{
+    (void)block_w;                      /* the 2x step already needs the width */
+    if (step != 2 || block_h < 220) return 0;
+    return block_h >= 260 ? 96 : 72;
+}
+
 int grid_corner_dx(int r, int dy)
 {
     if (r <= 0 || dy >= r) return 0;

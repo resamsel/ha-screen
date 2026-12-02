@@ -66,6 +66,16 @@ static void text_step(void)
     assert(grid_text_step(320, 184, 120, 0) == 0);
 }
 
+static void icon_above(void)
+{
+    assert(grid_icon_above(320, 300, 2) == 96);
+    assert(grid_icon_above(368, 448, 2) == 96);
+    assert(grid_icon_above(320, 240, 2) == 72);
+    assert(grid_icon_above(320, 219, 2) == 0);   /* too short: icon stays beside the value */
+    assert(grid_icon_above(320, 300, 1) == 0);   /* only on the 2x step */
+    assert(grid_icon_above(320, 300, 0) == 0);
+}
+
 static void numeric(void)
 {
     assert(grid_text_is_numeric("23.5") && grid_text_is_numeric("-1,2 %") && grid_text_is_numeric("12:30"));
@@ -113,6 +123,7 @@ int main(void)
     page_blocks_empty_spot_and_cutoff();
     page_blocks_orientation_recut();
     text_step();
+    icon_above();
     numeric();
     fixture();
     puts("grid_page: ok");
