@@ -346,9 +346,13 @@ static void hist_feed(const char *data, int n)
     }
 }
 
+static int s_rx_bytes;                    /* body bytes received by the current attempt */
+static char s_xfer[112];                  /* why the last failed attempt failed (for the error log) */
+
 static esp_err_t http_event(esp_http_client_event_t *evt)
 {
     resp_t *r = s_resp;
+    if (evt->event_id == HTTP_EVENT_ON_DATA) s_rx_bytes += evt->data_len;
     if (evt->event_id == HTTP_EVENT_ON_HEADER && strcasecmp(evt->header_key, "Date") == 0) {
         int64_t t = parse_http_date(evt->header_value);
         if (t) {
@@ -417,6 +421,8 @@ static int ha_request_once(esp_http_client_method_t method, const char *url, con
     if (s_hist_mode) { memset(s_hist_has, 0, sizeof(s_hist_has)); s_hist_len = 0; s_hist_depth = 0; } /* fresh on retry */
     if (s_cal) cal_parse_init(s_cal);   /* fresh on retry */
     s_resp = resp;
+    s_rx_bytes = 0;
+    int64_t t_start = esp_timer_get_time();
     esp_http_client_set_url(s_http, url);
     esp_http_client_set_method(s_http, method);
     esp_http_client_set_post_field(s_http, body, body ? strlen(body) : 0);
@@ -424,8 +430,16 @@ static int ha_request_once(esp_http_client_method_t method, const char *url, con
     s_resp = NULL;
     /* a read that failed midway (e.g. TLS out of memory) can still return ESP_OK; that
      * connection is broken and reusing it crashes mbedTLS, so treat it as a transport error */
-    if (*err == ESP_OK && !esp_http_client_is_complete_data_received(s_http)) *err = ESP_FAIL;
+    const char *stage = "transfer";
+    if (*err == ESP_OK && !esp_http_client_is_complete_data_received(s_http)) { *err = ESP_FAIL; stage = "incomplete body"; }
     if (*err != ESP_OK) {
+        /* what the transport saw: HTTP status, body bytes got / announced (-1 = chunked), socket
+         * errno, time, free heap (a TLS read dies on low memory) */
+        snprintf(s_xfer, sizeof(s_xfer), "%s, http %d, got %d/%d B, errno %d, %d ms, heap %u/min %u B",
+                 stage, esp_http_client_get_status_code(s_http), s_rx_bytes,
+                 (int)esp_http_client_get_content_length(s_http), esp_http_client_get_errno(s_http),
+                 (int)((esp_timer_get_time() - t_start) / 1000), (unsigned)esp_get_free_heap_size(),
+                 (unsigned)esp_get_minimum_free_heap_size());
         esp_http_client_cleanup(s_http); /* drop the (possibly stale) connection */
         s_http = NULL;
         return -1;
@@ -437,6 +451,12 @@ static int ha_request_once(esp_http_client_method_t method, const char *url, con
  * times with growing pauses; 4xx are final. Toggles aren't idempotent, so they are only
  * retried when the connection couldn't be opened (the request never reached HA). */
 static bool s_optional;                /* the request is for an optional helper: 404 is fine */
+static int wifi_rssi(void)
+{
+    wifi_ap_record_t ap;
+    return esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+}
+
 static int ha_request(esp_http_client_method_t method, const char *path, const char *body, resp_t *resp)
 {
     char url[256];
@@ -461,8 +481,8 @@ static int ha_request(esp_http_client_method_t method, const char *path, const c
         s_nowifi_timer = NULL;
     }
     if (status < 0) {
-        ESP_LOGE(TAG, "%s failed: %s", path, esp_err_to_name(err));
-        add_error("%s: %s", path, esp_err_to_name(err));
+        ESP_LOGE(TAG, "%s failed: %s (%s)", path, esp_err_to_name(err), s_xfer);
+        add_error("%s: %s (%s; rssi %d)", path, esp_err_to_name(err), s_xfer, wifi_rssi());
     } else if (status == 404 && s_optional) {
         /* an optional helper that doesn't exist: not an error */
     } else if (status >= 300) {
@@ -1578,6 +1598,18 @@ static void fetch_graph(int pg, int row)
              start, stop, it->entity);
     int st = ha_request(HTTP_METHOD_GET, path, NULL, NULL);
     s_hist_mode = false;
+    if (st < 0) {
+        /* the (big: a busy sensor is 100+ KB for a day) download broke: the long-term statistics
+         * hold the same curve in a few KB. If they have it, the failure is not an error. */
+        memset(s_hist_has, 0, sizeof(s_hist_has));
+        if (fetch_stats(it)) {
+            char *nl = strrchr(s_err, '\n');
+            if (nl) *nl = 0; else s_err[0] = 0;       /* drop the error this failure added */
+            ESP_LOGW(TAG, "history of %s failed, graph from statistics instead", it->entity);
+            graph_emit_buckets(pg, row, it->hours, zero_based, false);
+        }
+        return;
+    }
     if (st != 200) return;
 
     graph_emit_buckets(pg, row, it->hours, zero_based, true);   /* states hold until they change */

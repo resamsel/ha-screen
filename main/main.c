@@ -637,6 +637,7 @@ static uint8_t *s_icon_px[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];   /* resampled bit
 static uint8_t s_icon_sz[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 static BSP_BIG_BSS char s_icon_name[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][48];   /* kept across UI rebuilds */
 #define ICON_GAP 6
+#define ABOVE_PAD 16   /* room around a value with the big icon above it: icon-value and value-name */
 #define GRAPH_ICON 32   /* px, the icon at a graph card's top right */
 /* the card has room set aside for an icon (unless show_icon: false) */
 static bool icon_slot(int pg, int i)
@@ -812,7 +813,7 @@ static void icon_place(int pg, int i)
     if (KIND(pg, i) == LAYOUT_VALUES && ICON_ABOVE(pg, i)) {   /* big icon centred above the value */
         lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
         if (!icon_bitmap(s_icon_name[pg][i])) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_pos(o, cx - isz / 2, y + vf->line_height - vf->base_line - value_digit_h() - ICON_GAP - isz);
+        lv_obj_set_pos(o, cx - isz / 2, y + vf->line_height - vf->base_line - value_digit_h() - ABOVE_PAD - isz);
         return;
     }
     if (TILE_LAND) lv_obj_set_pos(o, cx - isz / 2, y - isz - 2);
@@ -840,7 +841,7 @@ static void value_pos(int pg, int i, lv_coord_t *cx, lv_coord_t *y)
         graph_block(GI(pg, i), &b);
         *cx = (b.x1 + b.x2 + 1) / 2;
         lv_coord_t c = (b.y1 + b.y2 + 1) / 2 - (TILE_NAME_SHOWN(&b) ? NAME_DY / 2 - 4 : 0);
-        if (KIND(pg, i) == LAYOUT_VALUES) c += (ICON_ABOVE(pg, i) + (ICON_ABOVE(pg, i) ? ICON_GAP : 0)) / 2;
+        if (KIND(pg, i) == LAYOUT_VALUES) c += ICON_ABOVE(pg, i) / 2;   /* icon + its gap above, name's gap below: the pads cancel */
         *y = value_top(c);
         return;
     }
@@ -930,7 +931,7 @@ static void page_names_update(int pg)
                 lv_area_t b;
                 graph_block(GI(pg, i), &b);
                 set_name_label(s_name[pg][i], TILE_LAND ? n[c] : s_full[pg][i],
-                               lv_area_get_width(&b) - 8, cx, y, false, TILE_LAND ? 1 : 2);
+                               lv_area_get_width(&b) - 8, cx, y + (KIND(pg, i) == LAYOUT_VALUES && ICON_ABOVE(pg, i) ? ABOVE_PAD : 0), false, TILE_LAND ? 1 : 2);
                 if (TILE_NAME_SHOWN(&b)) lv_obj_clear_flag(s_name[pg][i], LV_OBJ_FLAG_HIDDEN);
                 else lv_obj_add_flag(s_name[pg][i], LV_OBJ_FLAG_HIDDEN);   /* one-row tile: value only */
             }
