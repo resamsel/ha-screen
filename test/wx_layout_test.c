@@ -15,7 +15,7 @@ static void no_forecast_icon_cap(void)
 static void forecast_row_scales(void)
 {
     wx_geom_t g = wx_layout(480, 320, 1, dw);
-    assert(g.big == 1 && g.fc_h > 72 && g.fc_h <= 130 && g.fc_icon > 26 && g.fc_icon <= 64);
+    assert(g.big == 1 && g.fc_h > 72 && g.fc_h <= 150 && g.fc_icon > 26 && g.fc_icon <= 64);
     assert(g.fc_colw == g.fc_icon + 12 && g.cur_h >= 110);
 }
 static void fits_width(void)
@@ -29,6 +29,12 @@ static void fits_width(void)
                 assert(g.icon + 40 + (g.show_name ? 18 : 0) <= g.cur_h);
             }
 }
+static void forecast_text_tiers(void)
+{
+    assert(wx_layout(480, 320, 1, dw).fc_big_text == 1);   /* fc_h 96 */
+    assert(wx_layout(320, 480, 1, dw).fc_big_text == 2);   /* fc_h 144 */
+    assert(wx_layout(320, 480, 1, dw).fc_h == 144);
+}
 static void forecast_too_small_falls_back(void) { assert(wx_layout(300, 170, 1, dw).big == 0); }
 static void wide_digits_shrink_icon(void)       /* temperature too wide even at font 0: icon gives way */
 {
@@ -41,7 +47,7 @@ static void wide_digits_shrink_icon(void)       /* temperature too wide even at 
 int main(void)
 {
     small_stays_small(); threshold(); no_forecast_icon_cap(); forecast_row_scales(); fits_width();
-    forecast_too_small_falls_back(); wide_digits_shrink_icon();
+    forecast_text_tiers(); forecast_too_small_falls_back(); wide_digits_shrink_icon();
     puts("wx_layout_test: ok");
     return 0;
 }

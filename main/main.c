@@ -1383,11 +1383,20 @@ static const int *wx_digit_w(void)
     return dw;
 }
 
-static int wx_text_w(lv_obj_t *l)
+static int wx_str_w(const char *txt, const lv_font_t *f)
 {
     lv_point_t sz;
-    lv_txt_get_size(&sz, lv_label_get_text(l), lv_obj_get_style_text_font(l, 0), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    lv_txt_get_size(&sz, txt, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     return sz.x;
+}
+#define wx_text_w(l) wx_str_w(lv_label_get_text(l), lv_obj_get_style_text_font(l, 0))
+
+/* The condition's display text ("Partly cloudy"); the label itself may hold a "..." cut */
+static const char *wx_cond_text(const char *cond)
+{
+    for (size_t k = 0; k < sizeof(WX_TEXT) / sizeof(WX_TEXT[0]); k++)
+        if (!strcmp(cond, WX_TEXT[k].state)) return WX_TEXT[k].text;
+    return cond[0] ? cond : "Unavailable";
 }
 
 /* Big layout: icon and temperature centred as a pair, condition and humidity centred below */
@@ -1403,11 +1412,12 @@ static void wx_place_big(int pg, int i, int w, int h)
     lv_obj_set_pos(t, x + S + 12, top + (row_h - th) / 2);
     lv_obj_set_pos(u, x + S + 12 + tw + 3, top + (row_h - th) / 2 + th / 8);
     int hw = hm && lv_label_get_text(hm)[0] ? wx_text_w(hm) : 0, gap = hw ? 10 : 0;
-    int cw = LV_MIN(wx_text_w(c), w - 2 * WX_PAD - hw - gap);
-    lv_obj_set_width(c, LV_MAX(cw, 20));
+    int cw = wx_str_w(wx_cond_text(s_wx_last[pg][i]), lv_obj_get_style_text_font(c, 0));
+    cw = LV_MAX(LV_MIN(cw, w - 2 * WX_PAD - hw - gap), 20);   /* humidity placed by the same width */
+    lv_obj_set_width(c, cw);
     int cx = (w - (cw + gap + hw)) / 2, cy = h - 40 + 6;
     lv_obj_set_pos(c, cx, cy);
-    lv_obj_set_pos(hm, cx + cw + gap, cy + 6);
+    lv_obj_set_pos(hm, cx + cw + gap, cy);
 }
 
 static void wx_place(int pg, int i);
@@ -1474,6 +1484,7 @@ static void create_weather(lv_obj_t *page, int pg, int i)
     if (g.big) {                          /* huge icon + temperature, condition and humidity below */
         lv_obj_set_style_text_font(t, WX_CLOCK[g.temp_font], 0);
         lv_obj_set_style_text_font(u, g.temp_font >= 6 ? &lv_font_latin_28 : &lv_font_latin_22, 0);
+        lv_obj_set_style_text_font(hm, &lv_font_latin_22, 0);   /* same size as the condition; drop symbol via fallback */
         lv_obj_set_width(n, w - 2 * pad);
         lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_pos(n, pad, 0);
@@ -1542,9 +1553,7 @@ static void ha_weather_changed(int page, int row, const char *cond, const char *
         lvgl_port_unlock();
         return;
     }
-    const char *text = cond[0] ? cond : "Unavailable";
-    for (size_t k = 0; k < sizeof(WX_TEXT) / sizeof(WX_TEXT[0]); k++)
-        if (!strcmp(cond, WX_TEXT[k].state)) text = WX_TEXT[k].text;
+    const char *text = wx_cond_text(cond);
     lv_label_set_text(s_wx_cond[page][row], text);
     saver_weather(page * LAYOUT_MAX_ROWS + row, text, temp, unit);
     if (name) lv_label_set_text(s_wx_name[page][row], name);
@@ -1569,12 +1578,20 @@ static void wx_draw_forecast(int pg, int i)
     lv_obj_clean(fb);
     if (!d || d->n <= 0) return;
     const wx_geom_t *g = &s_wx_geom[pg][i];
-    int colw = g->big ? LV_MAX(g->fc_colw, FC_COLW) : FC_COLW;
+    /* rows: day/time at the top, low at the bottom, high above it, the icon centred in between */
+    static const lv_font_t *const DAY[] = { &lv_font_latin_12, &lv_font_latin_16, &lv_font_latin_22 };
+    static const lv_font_t *const HI[] = { &lv_font_latin_16, &lv_font_latin_22, &lv_font_latin_28 };
+    int tier = g->big ? g->fc_big_text : 0;
+    const lv_font_t *f_day = DAY[tier], *f_hi = HI[tier], *f_lo = f_day;
+    int colw = FC_COLW;
+    if (g->big) {                         /* wide enough for the icon, "-88°" and "88:88" */
+        lv_point_t a, b;
+        lv_txt_get_size(&a, "-88°", f_hi, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        lv_txt_get_size(&b, "88:88", f_day, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        colw = LV_MAX(LV_MAX(g->fc_colw, FC_COLW), LV_MAX(a.x, b.x) + 8);
+    }
     int w = lv_obj_get_width(fb) - 2 * FC_SIDE, cols = LV_MIN(LV_MIN(d->n, FC_MAX), LV_MAX(w / colw, 1)), cw = w / cols;
     lv_color_t fg = COL_MAIN(s_light), sec = COL_SEC(s_light);
-    /* rows: day/time at the top, low at the bottom, high above it, the icon centred in between */
-    const lv_font_t *f_day = g->big && g->fc_big_text ? &lv_font_latin_16 : &lv_font_latin_12;
-    const lv_font_t *f_hi = g->big && g->fc_big_text ? &lv_font_latin_22 : &lv_font_latin_16, *f_lo = f_day;
     int y_icon = 15, y_hi = 42, y_lo = 58, ics = 26;
     if (g->big) {
         int fh = lv_obj_get_height(fb), dh = lv_font_get_line_height(f_day);
