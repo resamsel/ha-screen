@@ -104,7 +104,7 @@ written while presentation mode is on. Diagnostics go to `sensor.<name>_*`.
 
 Config panel > Display > Auto-rotate turns the screen with the board (all 4 directions,
 upside-down too), read from the built-in IMU. Lying flat keeps the current rotation; a new one
-is taken once the board was held that way for 1.5 s. While it's on, the board writes portrait /
+is taken once the board was held that way for 0.5 s. While it's on, the board writes portrait /
 landscape to `input_boolean.<name>_landscape` and ignores changes to it from HA; picking
 Portrait or Landscape turns auto-rotate off. The setting is synced with
 `input_boolean.<name>_auto_rotate` when that helper exists.

@@ -5390,7 +5390,8 @@ static void orient_apply(void *arg)
 /* ---- Auto-rotate: the IMU's gravity vector picks one of the 4 rotations. Lying flat (or
  * tilted in between) keeps the current one; a new one is taken once it held for a while. */
 #define IMU_POLL_MS    100
-#define IMU_HOLD_MS    1500
+#define IMU_HOLD_MS    1500   /* face down, before the screen goes off */
+#define IMU_ROT_MS     500    /* held in a new direction, before the screen turns */
 /* Rotation the board is held in, or -1 when flat or ambiguous. Raw values, 4 g range. */
 #if BSP_HAS_IMU
 static int imu_rotation(int ax, int ay, int az)
@@ -5452,7 +5453,7 @@ static void imu_poll(lv_timer_t *t)
         since = lv_tick_get();
         return;
     }
-    if (r < 0 || r == s_rot || lv_tick_elaps(since) < IMU_HOLD_MS) return;
+    if (r < 0 || r == s_rot || lv_tick_elaps(since) < IMU_ROT_MS) return;
     ESP_LOGI(TAG, "auto-rotate to %d deg", r * 90);
     bool land = r & 1;
     if (land != s_landscape) { s_orient_pending = true; ha_client_set_landscape(land); }
