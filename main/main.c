@@ -1399,25 +1399,23 @@ static const char *wx_cond_text(const char *cond)
     return cond[0] ? cond : "Unavailable";
 }
 
-/* Big layout: icon and temperature centred as a pair, condition and humidity centred below */
+/* Big layout: icon and temperature (humidity under it) centred as a pair, the condition on
+ * its own line below in a large font */
 static void wx_place_big(int pg, int i, int w, int h)
 {
     const wx_geom_t *g = &s_wx_geom[pg][i];
     lv_obj_t *ic = s_wx_icon[pg][i], *t = s_wx_temp[pg][i], *u = s_wx_unit[pg][i];
     lv_obj_t *c = s_wx_cond[pg][i], *hm = s_wx_hum[pg][i];
-    int S = g->icon, top = g->show_name ? 18 : 0, row_h = h - top - 40;
+    int S = g->icon, top = g->show_name ? 18 : 0, row_h = h - top - g->cond_h;
     int tw = wx_text_w(t), uw = wx_text_w(u), th = lv_font_get_line_height(lv_obj_get_style_text_font(t, 0));
-    int x = LV_MAX((w - (S + 12 + tw + 3 + uw)) / 2, 0), y = top + (row_h - S) / 2;
-    lv_obj_set_pos(ic, x, y);
-    lv_obj_set_pos(t, x + S + 12, top + (row_h - th) / 2);
-    lv_obj_set_pos(u, x + S + 12 + tw + 3, top + (row_h - th) / 2 + th / 8);
-    int hw = hm && lv_label_get_text(hm)[0] ? wx_text_w(hm) : 0, gap = hw ? 10 : 0;
-    int cw = wx_str_w(wx_cond_text(s_wx_last[pg][i]), lv_obj_get_style_text_font(c, 0));
-    cw = LV_MAX(LV_MIN(cw, w - 2 * WX_PAD - hw - gap), 20);   /* humidity placed by the same width */
-    lv_obj_set_width(c, cw);
-    int cx = (w - (cw + gap + hw)) / 2, cy = h - 40 + 6;
-    lv_obj_set_pos(c, cx, cy);
-    lv_obj_set_pos(hm, cx + cw + gap, cy);
+    int hw = lv_label_get_text(hm)[0] ? wx_text_w(hm) : 0, hh = hw ? lv_font_get_line_height(lv_obj_get_style_text_font(hm, 0)) : 0;
+    int col_w = LV_MAX(tw + 3 + uw, hw);
+    int x = LV_MAX((w - (S + 12 + col_w)) / 2, 0), ty = top + (row_h - th - hh) / 2;
+    lv_obj_set_pos(ic, x, top + (row_h - S) / 2);
+    lv_obj_set_pos(t, x + S + 12, ty);
+    lv_obj_set_pos(u, x + S + 12 + tw + 3, ty + th / 8);
+    lv_obj_set_pos(hm, x + S + 12, ty + th);
+    lv_obj_set_pos(c, WX_PAD, h - g->cond_h + (g->cond_h - lv_font_get_line_height(lv_obj_get_style_text_font(c, 0))) / 2);
 }
 
 static void wx_place(int pg, int i);
@@ -1484,7 +1482,10 @@ static void create_weather(lv_obj_t *page, int pg, int i)
     if (g.big) {                          /* huge icon + temperature, condition and humidity below */
         lv_obj_set_style_text_font(t, WX_CLOCK[g.temp_font], 0);
         lv_obj_set_style_text_font(u, g.temp_font >= 6 ? &lv_font_latin_28 : &lv_font_latin_22, 0);
-        lv_obj_set_style_text_font(hm, &lv_font_latin_22, 0);   /* same size as the condition; drop symbol via fallback */
+        lv_obj_set_style_text_font(hm, &lv_font_latin_22, 0);   /* drop symbol via the fallback */
+        lv_obj_set_style_text_font(c, g.cond_h >= 48 ? &lv_font_latin_36 : &lv_font_latin_28, 0);
+        lv_obj_set_width(c, w - 2 * pad);
+        lv_obj_set_style_text_align(c, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_width(n, w - 2 * pad);
         lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_pos(n, pad, 0);
