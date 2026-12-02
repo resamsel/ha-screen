@@ -6,6 +6,24 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "bsp_board.h"
+
+/* Quarter turns (counterclockwise, seen from the screen) from the IMU's axes to the panel's
+ * native portrait axes; the AMOLED 1.8 mounts its QMI8658 turned against the LCD-1.47's. */
+#ifndef BSP_IMU_TURN
+#define BSP_IMU_TURN 0
+#endif
+
+static void imu_turn(int16_t *x, int16_t *y)
+{
+    int16_t t = *x;
+    switch (BSP_IMU_TURN & 3) {
+    case 1: *x = -*y; *y = t; break;
+    case 2: *x = -*x; *y = -*y; break;
+    case 3: *x = *y; *y = -t; break;
+    default: break;
+    }
+}
 
 
 static const char *TAG = "bsp_qmi8658";
@@ -46,6 +64,8 @@ bool bsp_qmi8658_read_data(qmi8658_data_t *data)
         data->gyr_x = buf[3];
         data->gyr_y = buf[4];
         data->gyr_z = buf[5];
+        imu_turn(&data->acc_x, &data->acc_y);
+        imu_turn(&data->gyr_x, &data->gyr_y);
         // ESP_LOGI(TAG, "QMI8658 read data success!");
 
         mask = (float)data->acc_x / sqrt(((float)data->acc_y * (float)data->acc_y + (float)data->acc_z * (float)data->acc_z));
