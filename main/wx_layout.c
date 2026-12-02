@@ -6,7 +6,7 @@
 #define WX_ICON_MIN 64
 #define WX_GAP      12    /* between icon and temperature */
 #define WX_UNIT_W   40    /* room for the unit next to the temperature */
-#define WX_COND_BIG 220   /* current area this tall: condition in latin_36 */
+#define WX_COND_BIG 220   /* current area this tall: condition in latin_28 */
 #define WX_NAME_H   26    /* name line above the icon row (latin_22) */
 #define FC_H_MIN    72
 #define FC_H_MAX    150
@@ -20,7 +20,7 @@ wx_geom_t wx_layout(int w, int h, int forecast, const int digit_w[WX_CLOCK_N])
     g.fc_h = forecast ? clamp(h * 30 / 100, FC_H_MIN, FC_H_MAX) : 0;
     g.cur_h = forecast ? h - g.fc_h - FC_GAPS : h;
     if (g.cur_h < WX_MIN_H || w < WX_MIN_W) return (wx_geom_t){0};
-    g.cond_h = g.cur_h >= WX_COND_BIG ? 48 : 36;
+    g.cond_h = g.cur_h >= WX_COND_BIG ? 36 : 28;
     int icon = (g.cur_h - g.cond_h < WX_ICON_MAX ? g.cur_h - g.cond_h : WX_ICON_MAX) & ~1;
     int k = WX_CLOCK_N - 1;
     while (k > 0 && icon + WX_GAP + digit_w[k] + WX_UNIT_W > w) k--;

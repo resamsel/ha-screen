@@ -10,8 +10,8 @@ static void threshold(void) { assert(wx_layout(200, 110, 0, dw).big == 1); }
 static void no_forecast_icon_cap(void)
 {
     wx_geom_t g = wx_layout(480, 320, 0, dw);
-    assert(g.big && g.fc_h == 0 && g.icon == 140 && g.temp_font == 9 && g.cur_h == 320 && g.cond_h == 48);
-    assert(wx_layout(300, 150, 0, dw).cond_h == 36);
+    assert(g.big && g.fc_h == 0 && g.icon == 140 && g.temp_font == 9 && g.cur_h == 320 && g.cond_h == 36);
+    assert(wx_layout(300, 150, 0, dw).cond_h == 28);
 }
 static void forecast_row_scales(void)
 {
