@@ -29,3 +29,5 @@ gcc -std=c11 -Wall -Werror -I main main/grid.c test/grid_test.c -o /tmp/grid_tes
 /tmp/grid_test
 gcc -std=c11 -Wall -Werror -DLAYOUT_HOST -DLAYOUT_GRID=1 -I main -I $J main/layout.c main/grid.c main/grid_page.c $J/cJSON.c test/grid_page_test.c -lm -o /tmp/grid_page_test
 /tmp/grid_page_test
+gcc -std=c11 -Wall -Werror -I main main/touchfx.c test/touchfx_test.c -o /tmp/touchfx_test
+/tmp/touchfx_test
