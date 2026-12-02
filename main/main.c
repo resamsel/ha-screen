@@ -494,7 +494,8 @@ static int s_ts, s_vs;
 /* ---- Main screen: pages dragged left/right, with page dots at the bottom ----------
  * Sensor pages (temperature, humidity) first, then the graph page.
  * Rows share the height between the status line and the dots evenly. */
-#define STATUS_H   30                    /* status line: page title, Wi-Fi icon, HA dot */
+#define STATUS_H   (30 + BSP_CORNER_PAD / 4)   /* status line: page title, Wi-Fi icon, HA dot (they sit
+                                              * BSP_CORNER_PAD / 4 lower on rounded screens) */
 /* Rounded screen corners (AMOLED 1.8, radius BSP_CORNER_R): cards still fill their blocks, but a
  * card in a corner keeps its text and controls clear of the arc (graph_block); the status icons,
  * page title and config header move BSP_CORNER_PAD more from the sides, the config rows' text
