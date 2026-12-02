@@ -1,6 +1,8 @@
 /* Host tests for main/theme.c. Build/run: see test/run.sh */
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "theme.h"
 
 int main(void)
@@ -38,6 +40,28 @@ int main(void)
                       "\"Ocean Blue\":{\"primary-color\":\"#0077be\"},\"Z\":{\"primary-color\":\"#222222\"}},"
                       "\"default_theme\":\"default\",\"default_dark_theme\":null}}";
     assert(theme_parse(big, "Ocean Blue", &t) && t.rgb[0][THEME_PRIMARY] == 0x0077BE && t.rgb[1][THEME_PRIMARY] == 0x0077BE);
+    /* filtered (json_keep) and the variables the kept values refer to */
+    {
+        const char *names[JSON_KEEP_NAMES] = {"Ocean", NULL};
+        json_keep_t k;
+        json_keep_init(&k, names);
+        for (int c = 0; c < THEME_N; c++) assert(json_keep_field(&k, theme_key(c)));
+        const char *r = "{\"themes\":{\"Ocean\":{\"primary-color\":\"var(--blue)\",\"blue\":\"var(--b2, #000)\",\"b2\":\"#0000ff\"}}}";
+        assert(json_keep_feed(&k, r, strlen(r)));
+        char *f = json_keep_take(&k);
+        assert(!strstr(f, "blue\"") && theme_refs(f, &k) == 1 && theme_refs(f, &k) == 0);
+        free(f);
+        json_keep_reset(&k);
+        assert(json_keep_feed(&k, r, strlen(r)));
+        f = json_keep_take(&k);
+        assert(theme_refs(f, &k) == 1);       /* b2, from blue's value */
+        free(f);
+        json_keep_reset(&k);
+        assert(json_keep_feed(&k, r, strlen(r)));
+        f = json_keep_take(&k);
+        assert(!theme_refs(f, &k) && theme_parse(f, "Ocean", &t) && t.rgb[1][THEME_PRIMARY] == 0x0000FF);
+        free(f);
+    }
     assert(theme_parse(big, "Z", &t) && t.rgb[1][THEME_PRIMARY] == 0x222222);
     assert(!theme_parse(big, "Ocean", &t));
     puts("theme_test: ok");

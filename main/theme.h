@@ -17,3 +17,9 @@ bool theme_color(const char *css, uint32_t *rgb);
  * (default_dark_theme for dark mode when set). Zeroes *out first; false if the theme
  * wasn't found (the default theme "default" has no colours: false too). */
 bool theme_parse(const char *json, const char *name, ha_theme_t *out);
+/* the theme variable theme_parse reads for colour c (THEME_N of them) */
+const char *theme_key(int c);
+/* adds to k the variables that the kept values refer to with var(--x) and k hasn't got yet;
+ * the number added */
+#include "json_keep.h"
+int theme_refs(const char *json, json_keep_t *k);

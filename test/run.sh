@@ -21,8 +21,10 @@ gcc -std=gnu11 -Wall -Werror -I main main/cal_parse.c test/cal_parse_test.c -o /
 TZ=UTC /tmp/cal_parse_test
 gcc -std=c11 -Wall -Werror -I main main/imu.c test/imu_test.c -lm -o /tmp/imu_test
 /tmp/imu_test
-gcc -std=c11 -Wall -Werror -I main -I $J main/theme.c $J/cJSON.c test/theme_test.c -lm -o /tmp/theme_test
+gcc -std=c11 -Wall -Werror -I main -I $J main/theme.c main/json_keep.c $J/cJSON.c test/theme_test.c -lm -o /tmp/theme_test
 /tmp/theme_test
+gcc -std=c11 -Wall -Werror -I main main/json_keep.c test/json_keep_test.c -o /tmp/json_keep_test
+/tmp/json_keep_test
 gcc -std=c11 -Wall -Werror -I main main/curve.c test/curve_test.c -lm -o /tmp/curve_test
 /tmp/curve_test
 gcc -std=c11 -Wall -Werror -I main main/grid.c test/grid_test.c -o /tmp/grid_test

@@ -4,10 +4,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_crt_bundle.h"
 #include "esp_websocket_client.h"
 #include "config.h"
 #include "provision.h"
+#include "json_keep.h"
 
 #define MAX_LEN     (32 * 1024)
 #define TIMEOUT_MS  10000
@@ -23,6 +25,8 @@ typedef struct {
     char *buf;      /* message being assembled */
     int len;
     int want;       /* id of the request being waited for */
+    const char *req;
+    json_keep_t *keep;    /* set: messages pass through it instead of being kept whole */
     char *result;   /* its complete result message */
     dash_event_cb_t ev_cb;
     void *ev_arg;
@@ -68,11 +72,30 @@ static void ws_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     }
     if (id != WEBSOCKET_EVENT_DATA || d->op_code > 2) return;  /* text/continuation only */
     /* a message can arrive in pieces: payload_offset/payload_len describe the whole */
+    if (c->keep) {
+        if (d->payload_offset == 0) {
+            json_keep_reset(c->keep);     /* a new message: the names stay */
+            c->len = 0;
+        }
+        if (c->keep->failed) return;      /* said once */
+        if (!json_keep_feed(c->keep, d->data_ptr, d->data_len)) {
+            ESP_LOGW(TAG, "out of memory reading %.60s (kept %u of %d, largest free %u)", c->req ? c->req : "",
+                     (unsigned)c->keep->len, d->payload_len, (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+            xEventGroupSetBits(c->ev, FAIL_BIT);
+            return;
+        }
+        c->len += d->data_len;
+        if (c->len == d->payload_len) {
+            char *msg = json_keep_take(c->keep);
+            if (msg) on_message(c, msg);
+        }
+        return;
+    }
     if (d->payload_offset == 0) {
         free(c->buf);
         c->len = 0;
         c->buf = d->payload_len < MAX_LEN ? malloc(d->payload_len + 1) : NULL;
-        if (!c->buf) { ESP_LOGW(TAG, "message too large (%d)", d->payload_len); xEventGroupSetBits(c->ev, FAIL_BIT); return; }
+        if (!c->buf) { ESP_LOGW(TAG, "message too large (%d, id %d, largest free %u) %.60s", d->payload_len, c->want, (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), c->req ? c->req : ""); xEventGroupSetBits(c->ev, FAIL_BIT); return; }
     }
     if (!c->buf || c->len + d->data_len > d->payload_len) return;
     memcpy(c->buf + c->len, d->data_ptr, d->data_len);
@@ -105,7 +128,8 @@ dash_ws_t *dash_ws_open(void)
     esp_websocket_client_config_t cfg = {
         .uri = uri,
         .crt_bundle_attach = esp_crt_bundle_attach,
-        .buffer_size = 4096,
+        .buffer_size = 2048,          /* each way; longer messages come and go in pieces. No PSRAM on
+                                       * the AMOLED: 4096 left too little for an 11 KB dashboard */
         .network_timeout_ms = 5000,
         .disable_auto_reconnect = true,
     };
@@ -132,11 +156,23 @@ char *dash_ws_call(dash_ws_t *d, const char *body)
     d->c.want = ++d->id;
     xEventGroupClearBits(d->c.ev, DONE_BIT);
     sprintf(req, "{\"id\":%d,%s}", d->id, body);
+    d->c.req = body;
     TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(TIMEOUT_MS);
     char *out = NULL;
     if (esp_websocket_client_send_text(d->ws, req, strlen(req), pdMS_TO_TICKS(TIMEOUT_MS)) >= 0 &&
         wait(&d->c, DONE_BIT, deadline)) { out = d->c.result; d->c.result = NULL; }
     free(req);
+    return out;
+}
+
+char *dash_ws_call_keep(dash_ws_t *d, const char *body, json_keep_t *k)
+{
+    if (!d) return NULL;
+    json_keep_reset(k);
+    d->c.keep = k;
+    char *out = dash_ws_call(d, body);
+    d->c.keep = NULL;
+    json_keep_reset(k);
     return out;
 }
 
@@ -165,10 +201,14 @@ void dash_ws_close(dash_ws_t *d)
     free(d);
 }
 
-char *dash_fetch_config(const char *url_path, char **list)
+char *dash_fetch_config(const char *url_path, dash_list_cb_t list_cb, void *arg)
 {
     dash_ws_t *d = dash_ws_open();
-    if (list) *list = d ? dash_ws_call(d, "\"type\":\"lovelace/dashboards/list\"") : NULL;
+    if (list_cb) {                        /* handled and freed first: the config needs the RAM */
+        char *list = d ? dash_ws_call(d, "\"type\":\"lovelace/dashboards/list\"") : NULL;
+        list_cb(list, arg);
+        free(list);
+    }
     char *out = NULL;
     if (url_path && url_path[0]) {        /* none chosen yet: only the list, for the picker */
         char body[128];

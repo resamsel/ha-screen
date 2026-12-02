@@ -2225,12 +2225,39 @@ static void fetch_theme(const char *name)
         esp_http_client_cleanup(s_http);
         s_http = NULL;
     }
+    /* HA sends every theme, and a theme can have hundreds of variables (13 KB and more, more
+     * than the free RAM without PSRAM): only the themes and variables needed are kept as it
+     * arrives. Without a view theme those are HA's defaults, which a first round names. The
+     * colours' variables can refer to others (var(--x)): each round adds those, up to 3. */
+    static json_keep_t k;                 /* ~2.5 KB: not on the HA task's stack */
+    char def[64] = "", def_dark[64] = "";
+    const char *names[2] = {name, NULL};
+    char *msg = NULL;
     dash_ws_t *d = dash_ws_open();
-    char *msg = d ? dash_ws_call(d, "\"type\":\"frontend/get_themes\"") : NULL;
+    if (d && !name[0]) {
+        json_keep_init(&k, NULL);
+        msg = dash_ws_call_keep(d, "\"type\":\"frontend/get_themes\"", &k);
+        json_str(msg ? msg : "", "\"default_theme\":\"", def, sizeof(def));
+        json_str(msg ? msg : "", "\"default_dark_theme\":\"", def_dark, sizeof(def_dark));
+        names[0] = def;
+        names[1] = def_dark;
+        if (!msg || (!def[0] && !def_dark[0])) { dash_ws_close(d); d = NULL; }   /* failed, or no default theme */
+        else { free(msg); msg = NULL; }
+    }
+    if (d) {
+        json_keep_init(&k, names);
+        for (int c = 0; c < THEME_N; c++) json_keep_field(&k, theme_key(c));
+        for (int round = 0; round < 3; round++) {
+            free(msg);
+            msg = dash_ws_call_keep(d, "\"type\":\"frontend/get_themes\"", &k);
+            if (!msg || !theme_refs(msg, &k)) break;
+        }
+    }
     dash_ws_close(d);
     if (!msg) return;
     static ha_theme_t t;
     if (!theme_parse(msg, name, &t) && name[0]) ESP_LOGW(TAG, "theme '%s' not found or without colours", name);
+    else ESP_LOGI(TAG, "theme '%s': %u bytes kept, colours %02x/%02x", name[0] ? name : names[0], (unsigned)strlen(msg), t.has[0], t.has[1]);
     free(msg);
     s_theme_cb(&t);
 }
@@ -2261,6 +2288,11 @@ static void hold_release(void)
             if (s_layout.pages[pg].items[i].kind == LAYOUT_TODO) fetch_todo(pg, i);
 }
 
+static void dash_list(const char *list, void *arg)
+{
+    if (list) report_dashboards(list, arg);
+}
+
 static void refresh_layout(bool force)
 {
     ha_layout_t *lp = &s_scratch;
@@ -2277,10 +2309,7 @@ static void refresh_layout(bool force)
     memcpy(want, s_view, sizeof(want));
     memcpy(dash, s_dash, sizeof(dash));
     taskEXIT_CRITICAL(&s_view_lock);
-    char *list = NULL;
-    char *json = dash_fetch_config(dash, s_hold ? NULL : &list);   /* a switch: the UI has the list */
-    if (list) report_dashboards(list, dash);
-    free(list);
+    char *json = dash_fetch_config(dash, s_hold ? NULL : dash_list, dash);   /* a switch: the UI has the list */
     if (!json) return;
     int n = layout_parse_views(json, want, &l, views, LAYOUT_MAX_VIEWS, &nv, chosen);
     free(json);

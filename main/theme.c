@@ -9,6 +9,28 @@ static const char *const KEY[THEME_N] = {
     "primary-text-color", "secondary-text-color",
 };
 
+const char *theme_key(int c)
+{
+    return c >= 0 && c < THEME_N ? KEY[c] : NULL;
+}
+
+int theme_refs(const char *json, json_keep_t *k)
+{
+    int added = 0;
+    for (const char *p = json ? strstr(json, "var(--") : NULL; p; p = strstr(p + 6, "var(--")) {
+        char ref[JSON_KEEP_NAME];
+        size_t n = strcspn(p + 6, ",)\"");
+        if (!n || n >= sizeof(ref)) continue;
+        memcpy(ref, p + 6, n);
+        ref[n] = 0;
+        int had = k->nfields;
+        bool have = false;
+        for (int i = 0; i < had; i++) if (!strcmp(k->fields[i], ref)) have = true;
+        if (!have && json_keep_field(k, ref)) added++;
+    }
+    return added;
+}
+
 static int hexv(char c) { return isdigit((unsigned char)c) ? c - '0' : (tolower((unsigned char)c) - 'a' + 10); }
 
 bool theme_color(const char *css, uint32_t *rgb)
