@@ -526,6 +526,12 @@ static BSP_BIG_BSS ha_layout_t s_layout;                  /* pages from the HA d
  * cx = horizontal centre, y = top of the value. */
 static void value_pos(int pg, int i, lv_coord_t *cx, lv_coord_t *y);
 /* Top of a value label whose digits are centred on y = c (name and icon hang off it) */
+static lv_coord_t value_digit_h(void)
+{
+    const lv_font_t *f = VFONT;
+    lv_font_glyph_dsc_t g;
+    return lv_font_get_glyph_dsc(f, &g, '0', 0) ? g.box_h + g.ofs_y : f->line_height / 2;
+}
 static lv_coord_t value_top(lv_coord_t c)
 {
     const lv_font_t *f = VFONT;
@@ -642,7 +648,7 @@ static bool icon_slot(int pg, int i)
 /* portrait tiles: icon on the left of the value, which moves right by this much */
 /* portrait tiles: the icon sits left of the centred value; this much room is kept free on
  * both sides of it */
-#define ICON_SHIFT(pg, i) (!TILE_LAND && KIND(pg, i) == LAYOUT_VALUES && icon_slot(pg, i) ? ICON_SIZE + ICON_GAP : 0)
+#define ICON_SHIFT(pg, i) (!TILE_LAND && !ICON_ABOVE(pg, i) && KIND(pg, i) == LAYOUT_VALUES && icon_slot(pg, i) ? ICON_SIZE + ICON_GAP : 0)
 
 static void icon_show(int pg, int i)
 {
@@ -739,7 +745,16 @@ static void tile_ctx(int pg, int i)
     s_vs = s_ts && s_val[pg][i] && grid_text_is_numeric(lv_label_get_text(s_val[pg][i])) ? s_ts : 0;
 }
 #define TILE_CTX(pg, i) tile_ctx(pg, i)
-#define TILE_ICON_SIZE(pg, i) (ICON_SIZE * (2 + s_step[pg][i]) / 2)
+/* Big icon above the value (issue #96) on tall 2x tiles: its size, 0 = beside the value */
+static int tile_icon_above(int pg, int i)
+{
+    if (KIND(pg, i) != LAYOUT_VALUES || !icon_slot(pg, i)) return 0;
+    lv_area_t b;
+    graph_block(GI(pg, i), &b);
+    return grid_icon_above(lv_area_get_width(&b), lv_area_get_height(&b), s_step[pg][i]);
+}
+#define ICON_ABOVE(pg, i) tile_icon_above(pg, i)
+#define TILE_ICON_SIZE(pg, i) (ICON_ABOVE(pg, i) ? ICON_ABOVE(pg, i) : ICON_SIZE * (2 + s_step[pg][i]) / 2)
 /* a tile shows its name below the value only when the block has a second row's height */
 #define TILE_NAME_SHOWN(b) (lv_area_get_height(b) >= GRID_ROW_H + GRID_GAP)
 static void blocks_compute(void)
@@ -771,6 +786,7 @@ static void blocks_compute(void)
 #define TILE_CTX(pg, i) ((void)0)
 #define TILE_ICON_SIZE(pg, i) ICON_SIZE
 #define TILE_NAME_SHOWN(b) 1
+#define ICON_ABOVE(pg, i) 0
 #endif
 #define TEXT_PAD 12  /* text inside a card stays this far from its edges (issue #84); charts and icons don't */
 #define GRAPH_X TEXT_PAD   /* left margin of a graph's name and value inside its block */
@@ -793,6 +809,12 @@ static void icon_place(int pg, int i)
     value_pos(pg, i, &cx, &y);
     const lv_font_t *vf = VFONT;
     lv_coord_t isz = lv_obj_get_width(o);   /* grows with the text on the grid */
+    if (KIND(pg, i) == LAYOUT_VALUES && ICON_ABOVE(pg, i)) {   /* big icon centred above the value */
+        lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+        if (!icon_bitmap(s_icon_name[pg][i])) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_pos(o, cx - isz / 2, y + vf->line_height - vf->base_line - value_digit_h() - ICON_GAP - isz);
+        return;
+    }
     if (TILE_LAND) lv_obj_set_pos(o, cx - isz / 2, y - isz - 2);
     else {                                /* just left of the (centred) value */
         lv_coord_t x = 6;
@@ -817,7 +839,9 @@ static void value_pos(int pg, int i, lv_coord_t *cx, lv_coord_t *y)
         lv_area_t b;
         graph_block(GI(pg, i), &b);
         *cx = (b.x1 + b.x2 + 1) / 2;
-        *y = value_top((b.y1 + b.y2 + 1) / 2 - (TILE_NAME_SHOWN(&b) ? NAME_DY / 2 - 4 : 0));
+        lv_coord_t c = (b.y1 + b.y2 + 1) / 2 - (TILE_NAME_SHOWN(&b) ? NAME_DY / 2 - 4 : 0);
+        if (KIND(pg, i) == LAYOUT_VALUES) c += (ICON_ABOVE(pg, i) + (ICON_ABOVE(pg, i) ? ICON_GAP : 0)) / 2;
+        *y = value_top(c);
         return;
     }
 #endif
