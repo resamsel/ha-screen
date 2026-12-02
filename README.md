@@ -109,6 +109,11 @@ landscape to `input_boolean.<name>_landscape` and ignores changes to it from HA;
 Portrait or Landscape turns auto-rotate off. The setting is synced with
 `input_boolean.<name>_auto_rotate` when that helper exists.
 
+### Touch feedback
+
+A tap shows a short, translucent ripple and a swipe a fading line, so you see the board got your
+touch. Config panel > Display > Show touches turns it off (on by default).
+
 ### Notifications
 
 Setting `input_text.<name>_notification` shows its text as a banner at the top of the screen
