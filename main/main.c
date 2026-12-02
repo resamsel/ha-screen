@@ -2199,6 +2199,25 @@ static void gauge_update(int pg, int i, const char *value, const char *unit, con
 /* ---- Glance cards: one cell per entity, icon over name over state ---- */
 static lv_obj_t *s_gl_name[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS], *s_gl_state[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 
+/* A cell's icon size and fonts from its own block; big = the larger text goes with it */
+static int glance_pick(int pg, int i, bool *big)
+{
+    lv_area_t blk;
+    graph_block(GI(pg, i), &blk);
+    int w = lv_area_get_width(&blk), h = lv_area_get_height(&blk);
+    const layout_item_t *it = &s_layout.pages[pg].items[i];
+    bool name = !(it->flags & LAYOUT_GLANCE_NO_NAME), state = !(it->flags & LAYOUT_GLANCE_NO_STATE);
+    lv_coord_t text = (name ? lv_font_latin_14.line_height + 2 : 0) + (state ? lv_font_latin_16.line_height : 0);
+    int ih = grid_glance_icon(w, h, text);
+    *big = false;
+    if (ih >= 72) {                       /* big cell: bigger text too, if the icon still fits then */
+        lv_coord_t bt = (name ? lv_font_latin_16.line_height + 2 : 0) + (state ? lv_font_latin_22.line_height : 0);
+        int bi = grid_glance_icon(w, h, bt);
+        if (bi >= 72) { ih = bi; *big = true; }
+    }
+    return ih;
+}
+
 static void create_glance(lv_obj_t *page, int pg, int i)
 {
     lv_area_t blk;
@@ -2207,15 +2226,26 @@ static void create_glance(lv_obj_t *page, int pg, int i)
     const layout_item_t *it = &s_layout.pages[pg].items[i];
     bool name = !(it->flags & LAYOUT_GLANCE_NO_NAME), state = !(it->flags & LAYOUT_GLANCE_NO_STATE);
     const lv_font_t *nf = &lv_font_latin_14, *sf = &lv_font_latin_16;
-    lv_coord_t text = (name ? nf->line_height + 2 : 0) + (state ? sf->line_height : 0), ih = 0;
+    lv_coord_t text, ih = 0;
     if (icon_slot(pg, i)) {
-        ih = grid_glance_icon(w, h, text);
-        if (ih >= 72) {                   /* big cell: bigger text too, if the icon still fits then */
-            const lv_font_t *bn = &lv_font_latin_16, *bs = &lv_font_latin_22;
-            lv_coord_t bt = (name ? bn->line_height + 2 : 0) + (state ? bs->line_height : 0);
-            if (grid_glance_icon(w, h, bt) >= 72) { nf = bn; sf = bs; text = bt; ih = grid_glance_icon(w, h, bt); }
+        /* every cell of the card gets the same icon and text size: the smallest any cell allows
+         * (cells differ by a pixel or two, and the last row by its height) */
+        const layout_page_t *p = &s_layout.pages[pg];
+        bool big;
+        ih = glance_pick(pg, i, &big);
+        for (int k = 0; k < p->ncards; k++) {
+            const layout_card_t *c = &p->cards[k];
+            if (i < c->first || i >= c->first + c->n) continue;
+            for (int j = c->first; j < c->first + c->n; j++) {
+                bool bj = false;
+                int ij = icon_slot(pg, j) ? glance_pick(pg, j, &bj) : ih;
+                if (ij < ih || (ij == ih && !bj)) { ih = ij; big = bj; }
+            }
+            break;
         }
+        if (big) { nf = &lv_font_latin_16; sf = &lv_font_latin_22; }
     }
+    text = (name ? nf->line_height + 2 : 0) + (state ? sf->line_height : 0);
     lv_coord_t gap = ih ? 4 : 0, y = blk.y1 + (h - (ih + gap + text)) / 2;
     if (ih) {
         lv_obj_t *o = icon_create(page, pg, i, icon_color(), ih);
