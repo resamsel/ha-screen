@@ -21,6 +21,7 @@
 #include "ha_client.h"
 #include "provision.h"
 #include "icons.h"
+#include "touchfx.h"
 #include "ota.h"
 
 #include "bsp_board.h"
@@ -233,6 +234,8 @@ static bool s_saver;               /* clock screensaver instead of off at the ti
 static bool s_saver_pending;       /* switched here, not yet confirmed by HA */
 static void ha_saver_changed(bool on);
 static void saver_cb(lv_event_t *e);
+static bool s_show_touch = true;    /* tap ripple and swipe trail (issue #91), NVS "touch" */
+static void touch_cb(lv_event_t *e);
 static bool s_show_fps;             /* LVGL's FPS / CPU label, NVS "fps" */
 static void fps_cb(lv_event_t *e);
 static void fps_apply(lv_timer_t *t);
@@ -371,6 +374,7 @@ void app_main(void)
             if (!BSP_HAS_IMU) s_auto_rot = s_motion_wake = false;   /* nothing to follow */
             if (nvs_get_u8(nv, "saver", &ar) == ESP_OK) s_saver = ar;
             if (nvs_get_u8(nv, "fps", &ar) == ESP_OK) s_show_fps = ar;
+            if (nvs_get_u8(nv, "touch", &ar) == ESP_OK) s_show_touch = ar;
             size_t tlen = sizeof(s_ha_theme);   /* HA theme colours (issue #51) */
             if (nvs_get_blob(nv, "theme", &s_ha_theme, &tlen) != ESP_OK || tlen != sizeof(s_ha_theme)) memset(&s_ha_theme, 0, sizeof(s_ha_theme));
             if (nvs_get_u8(nv, "page", &page) == ESP_OK) s_boot_page = page;
@@ -3923,8 +3927,120 @@ static bool screen_wake(void)
 static void wake_layer_cb(lv_event_t *e) { (void)e; screen_wake(); }
 static void screen_timer_cb(lv_timer_t *t) { (void)t; screen_apply(); }
 
+/* ---- Touch feedback (issue #91): a translucent ripple on a tap, a fading line on a swipe.
+ * One click-transparent layer under the saver/wake/notification layers; the marks come from
+ * fixed pools, so a touch never allocates. */
+#define TFX_RIPPLES 4
+#define TFX_TRAIL   16
+#define TFX_RIPPLE_MS 350
+#define TFX_FADE_MS   400
+#define TFX_OPA       LV_OPA_40
+static lv_obj_t *s_tfx_layer;
+static lv_obj_t *s_tfx_ripple[TFX_RIPPLES];
+static lv_obj_t *s_tfx_seg[TFX_TRAIL];
+static lv_point_t s_tfx_pts[TFX_TRAIL][2];
+static int s_tfx_next_r, s_tfx_next_s;
+static tfx_t s_tfx;
+
+static void tfx_ripple_exec(void *o, int32_t v)   /* v: 0..100 */
+{
+    int d = 8 + v * 48 / 100;
+    lv_obj_t *r = o;
+    lv_coord_t cx = lv_obj_get_x(r) + lv_obj_get_width(r) / 2, cy = lv_obj_get_y(r) + lv_obj_get_height(r) / 2;
+    lv_obj_set_size(r, d, d);
+    lv_obj_set_pos(r, cx - d / 2, cy - d / 2);
+    lv_obj_set_style_bg_opa(r, TFX_OPA * (100 - v) / 100, 0);
+}
+static void tfx_fade_exec(void *o, int32_t v) { lv_obj_set_style_line_opa(o, v, 0); }
+static void tfx_hide_cb(lv_anim_t *a) { lv_obj_add_flag(a->var, LV_OBJ_FLAG_HIDDEN); }
+
+static void tfx_anim(lv_obj_t *o, lv_anim_exec_xcb_t exec, int32_t from, int32_t to, uint32_t ms)
+{
+    lv_anim_del(o, NULL);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, o);
+    lv_anim_set_exec_cb(&a, exec);
+    lv_anim_set_values(&a, from, to);
+    lv_anim_set_time(&a, ms);
+    lv_anim_set_ready_cb(&a, tfx_hide_cb);
+    lv_anim_start(&a);
+}
+
+static void tfx_hide_all(void)
+{
+    for (int i = 0; i < TFX_RIPPLES; i++) { lv_anim_del(s_tfx_ripple[i], NULL); lv_obj_add_flag(s_tfx_ripple[i], LV_OBJ_FLAG_HIDDEN); }
+    for (int i = 0; i < TFX_TRAIL; i++)   { lv_anim_del(s_tfx_seg[i], NULL);    lv_obj_add_flag(s_tfx_seg[i], LV_OBJ_FLAG_HIDDEN); }
+}
+
+static void tfx_poll(lv_timer_t *t)
+{
+    (void)t;
+    if (!s_show_touch || !lvgl_touch_indev) { s_tfx = (tfx_t){0}; return; }
+    lv_point_t p = {0, 0};
+    bool down = lvgl_touch_indev->proc.state == LV_INDEV_STATE_PRESSED;
+    if (down) lv_indev_get_point(lvgl_touch_indev, &p);
+    tfx_ev_t e = tfx_step(&s_tfx, down, p.x, p.y);
+    lv_color_t col = COL_ACCENT(s_light);
+    if (e.kind == TFX_TAP) {
+        lv_obj_t *r = s_tfx_ripple[s_tfx_next_r++ % TFX_RIPPLES];
+        lv_obj_clear_flag(r, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(r, col, 0);
+        lv_obj_set_size(r, 8, 8);
+        lv_obj_set_pos(r, e.x0 - 4, e.y0 - 4);
+        tfx_anim(r, tfx_ripple_exec, 0, 100, TFX_RIPPLE_MS);
+    } else if (e.kind == TFX_SEG) {
+        int i = s_tfx_next_s++ % TFX_TRAIL;
+        lv_obj_t *l = s_tfx_seg[i];
+        s_tfx_pts[i][0] = (lv_point_t){e.x0, e.y0};
+        s_tfx_pts[i][1] = (lv_point_t){e.x1, e.y1};
+        lv_line_set_points(l, s_tfx_pts[i], 2);
+        lv_obj_set_style_line_color(l, col, 0);
+        lv_obj_clear_flag(l, LV_OBJ_FLAG_HIDDEN);
+        tfx_anim(l, tfx_fade_exec, TFX_OPA, LV_OPA_TRANSP, TFX_FADE_MS);
+    }
+}
+
+static void touchfx_init(void)
+{
+    s_tfx_layer = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_tfx_layer);
+    lv_obj_set_size(s_tfx_layer, LV_PCT(100), LV_PCT(100));
+    lv_obj_clear_flag(s_tfx_layer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    for (int i = 0; i < TFX_RIPPLES; i++) {
+        lv_obj_t *r = lv_obj_create(s_tfx_layer);
+        lv_obj_remove_style_all(r);
+        lv_obj_set_style_radius(r, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(r, TFX_OPA, 0);
+        lv_obj_clear_flag(r, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
+        s_tfx_ripple[i] = r;
+    }
+    for (int i = 0; i < TFX_TRAIL; i++) {
+        lv_obj_t *l = lv_line_create(s_tfx_layer);
+        lv_obj_remove_style_all(l);
+        lv_obj_set_style_line_width(l, 10, 0);
+        lv_obj_set_style_line_rounded(l, true, 0);
+        lv_obj_clear_flag(l, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
+        s_tfx_seg[i] = l;
+    }
+    lv_timer_create(tfx_poll, 30, NULL);
+}
+
+static void touch_cb(lv_event_t *e)
+{
+    (void)e;
+    if (s_swiped) return;
+    s_show_touch = !s_show_touch;
+    if (!s_show_touch) tfx_hide_all();
+    orient_save();
+    cfg_update();
+}
+
 static void screen_init(void)
 {
+    touchfx_init();   /* first: it lies beneath the saver, wake and notification layers */
     saver_create();
     s_wake_layer = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(s_wake_layer);
@@ -4439,6 +4555,7 @@ static void cfg_build_screen(void)
         cfg_toggle("Wake on pick-up", s_motion_wake, motion_cb);
 #endif
         cfg_toggle("Show FPS", s_show_fps, fps_cb);
+        cfg_toggle("Show touches", s_show_touch, touch_cb);
         break;
     case CS_PRES:
         cfg_toggle("On", s_pres_on, pres_toggle_cb);
@@ -5347,6 +5464,7 @@ static void orient_save(void)
         nvs_set_u8(nv, "motion", s_motion_wake);
         nvs_set_u8(nv, "saver", s_saver);
         nvs_set_u8(nv, "fps", s_show_fps);
+        nvs_set_u8(nv, "touch", s_show_touch);
         nvs_commit(nv);
         nvs_close(nv);
     }
