@@ -77,8 +77,15 @@ LV_FONT_DECLARE(lv_font_clock_72)
 /* the panel's offset in the controller's RAM (Waveshare: 34 px on its short side); none = no call */
 #define PANEL_GAP(x, y) do { if (BSP_PANEL_GAP_X || BSP_PANEL_GAP_Y) ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel_handle, (x), (y))); } while (0)
 
+#ifndef BSP_EVEN_AREAS
+#define BSP_EVEN_AREAS 0   /* 1: the panel takes only areas that start and end on even pixels */
+#endif
+
 #define EXAMPLE_LCD_DRAW_BUFF_HEIGHT (BSP_DRAW_LINES)
-#define EXAMPLE_LCD_DRAW_BUFF_DOUBLE (1)
+#ifndef BSP_DRAW_DOUBLE
+#define BSP_DRAW_DOUBLE 1   /* two LVGL draw buffers: render one while the other is sent */
+#endif
+#define EXAMPLE_LCD_DRAW_BUFF_DOUBLE (BSP_DRAW_DOUBLE)
 
 
 static char *TAG = "lvgl_example";
@@ -92,6 +99,17 @@ static esp_lcd_touch_handle_t touch_handle = NULL;
 static lv_display_t *lvgl_disp = NULL;
 static lv_indev_t *lvgl_touch_indev = NULL;
 
+
+#if BSP_EVEN_AREAS
+/* QSPI AMOLED (AMOLED 1.8): areas widened to even start and end pixels */
+static void even_area(lv_area_t *a)
+{
+    a->x1 &= ~1;
+    a->y1 &= ~1;
+    a->x2 |= 1;
+    a->y2 |= 1;
+}
+#endif
 
 static esp_err_t app_lvgl_init(void);
 static void create_ui(void);
@@ -174,6 +192,17 @@ static int s_ha_page = -1;            /* page as the page helper last had it (0-
 static lv_obj_t *s_wifi_icon[2];
 static lv_obj_t *s_ha_icon[2];
 
+/* Rounded screen corners: 0 on boards without them (see graph_block) */
+#ifndef BSP_CORNER_R
+#define BSP_CORNER_R 0
+#endif
+#ifndef BSP_SAFE_INSET
+#define BSP_SAFE_INSET 0
+#endif
+#ifndef BSP_CORNER_PAD
+#define BSP_CORNER_PAD 0
+#endif
+
 /* Wi-Fi symbol + HA dot in the top right corner of `parent` */
 static void create_status_icons(lv_obj_t *parent, int set)
 {
@@ -183,7 +212,7 @@ static void create_status_icons(lv_obj_t *parent, int set)
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
     lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(dot, LV_ALIGN_TOP_RIGHT, -10, 14);
+    lv_obj_align(dot, LV_ALIGN_TOP_RIGHT, -10 - BSP_CORNER_PAD, 14 + BSP_CORNER_PAD / 4);
     lv_obj_t *wifi = lv_label_create(parent);
     lv_label_set_text(wifi, LV_SYMBOL_WIFI);
     lv_obj_set_style_text_font(wifi, &lv_font_latin_14, 0);
@@ -462,6 +491,10 @@ static int s_ts, s_vs;
  * Sensor pages (temperature, humidity) first, then the graph page.
  * Rows share the height between the status line and the dots evenly. */
 #define STATUS_H   30                    /* status line: page title, Wi-Fi icon, HA dot */
+/* Rounded screen corners (AMOLED 1.8, radius BSP_CORNER_R): cards still fill their blocks, but a
+ * card in a corner keeps its text and controls clear of the arc (graph_block); the status icons,
+ * page title and config header move BSP_CORNER_PAD more from the sides, the config rows' text
+ * BSP_SAFE_INSET */
 #define CARD_INSET 0                     /* gap between a card panel and its block: none, cards
                                           * meet the screen edges and their neighbours */
 #define BTN_INSET  8                     /* buttons keep a gap inside their block */
@@ -654,7 +687,7 @@ static void title_update(void)
     const layout_page_t *p = &s_layout.pages[s_page];
     lv_label_set_text(s_page_title, p->title);
     const uint8_t *bm = p->title[0] ? icon_bitmap(p->title_icon) : NULL;
-    lv_coord_t x = 10;
+    lv_coord_t x = 10 + BSP_CORNER_PAD;
     if (s_title_icon) {
         if (bm) {
             static uint8_t px[TITLE_ICON * TITLE_ICON / 2];
@@ -667,11 +700,11 @@ static void title_update(void)
             lv_img_cache_invalidate_src(&s_title_icon_dsc);
             lv_img_set_src(s_title_icon, &s_title_icon_dsc);
             lv_obj_clear_flag(s_title_icon, LV_OBJ_FLAG_HIDDEN);
-            x = 8 + TITLE_ICON + 5;
+            x = 8 + BSP_CORNER_PAD + TITLE_ICON + 5;
         } else lv_obj_add_flag(s_title_icon, LV_OBJ_FLAG_HIDDEN);
     }
-    lv_obj_set_pos(s_page_title, x, 19 - lv_font_latin_16.line_height / 2);   /* centred on the status icons */
-    lv_obj_set_width(s_page_title, SCR_W - x - 52);   /* short of the Wi-Fi icon and HA dot */
+    lv_obj_set_pos(s_page_title, x, 19 + BSP_CORNER_PAD / 4 - lv_font_latin_16.line_height / 2);   /* centred on the status icons */
+    lv_obj_set_width(s_page_title, SCR_W - x - 52 - BSP_CORNER_PAD);   /* short of the Wi-Fi icon and HA dot */
 }
 
 /* The two text colours of the cards: MAIN for values, SEC for everything around them
@@ -681,6 +714,7 @@ static void title_update(void)
 static lv_color_t icon_color(void) { return COL_SEC(s_light); }
 
 static void graph_block(int gi, lv_area_t *a);
+static void card_block(int gi, lv_area_t *a);
 static void value_pos(int pg, int i, lv_coord_t *cx, lv_coord_t *y);
 #if LAYOUT_GRID
 #include "grid_page.h"
@@ -996,7 +1030,7 @@ static void btn_flash(int pg, int i, uint32_t color)
 static void create_button(lv_obj_t *page, int pg, int i)
 {
     lv_area_t blk;
-    graph_block(GI(pg, i), &blk);
+    card_block(GI(pg, i), &blk);
     lv_obj_t *b = lv_obj_create(page);
     lv_obj_remove_style_all(b);
     lv_obj_clear_flag(b, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
@@ -1058,7 +1092,7 @@ static uint16_t *s_pic_px[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];     /* owned pixel
 static void pic_size(int pg, int i, uint16_t *w, uint16_t *h)
 {
     lv_area_t blk;
-    graph_block(GI(pg, i), &blk);
+    card_block(GI(pg, i), &blk);
     *w = LV_MAX(lv_area_get_width(&blk) - 2 * CARD_INSET, 1);
     *h = LV_MAX(lv_area_get_height(&blk) - 2 * CARD_INSET, 1);
 }
@@ -1101,7 +1135,7 @@ static void pic_name_set(lv_obj_t *n, const char *text)
 static void create_picture(lv_obj_t *page, int pg, int i)
 {
     lv_area_t blk;
-    graph_block(GI(pg, i), &blk);
+    card_block(GI(pg, i), &blk);
     const layout_item_t *it = &s_layout.pages[pg].items[i];
     lv_obj_t *bg = lv_obj_create(page);   /* translucent card panel, picture clipped to it */
     lv_obj_remove_style_all(bg);
@@ -2623,8 +2657,10 @@ static void create_clock(lv_obj_t *page, int pg, int i)
         lv_obj_clear_flag(bg, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_style_radius(bg, 14, 0);
         lv_obj_set_style_bg_opa(bg, BTN_OPA, 0);     /* 60 % transparent, like the buttons */
-        lv_obj_set_size(bg, lv_area_get_width(&blk) - 2 * CARD_INSET, lv_area_get_height(&blk) - 2 * CARD_INSET);
-        lv_obj_set_pos(bg, blk.x1 + CARD_INSET, blk.y1 + CARD_INSET);
+        lv_area_t cb;
+        card_block(gi, &cb);
+        lv_obj_set_size(bg, lv_area_get_width(&cb) - 2 * CARD_INSET, lv_area_get_height(&cb) - 2 * CARD_INSET);
+        lv_obj_set_pos(bg, cb.x1 + CARD_INSET, cb.y1 + CARD_INSET);
         s_clk_bg[gi] = bg;
     }
     if (it->entity[0] && !tz_posix(it->entity))
@@ -2943,8 +2979,9 @@ static float nice_ceil(float x)
     return 10 * mag;
 }
 
-/* Area of graph gi on its page: graphs stacked in portrait, side by side in landscape */
-static void graph_block(int gi, lv_area_t *a)
+/* Area of graph gi on its page: graphs stacked in portrait, side by side in landscape. The whole
+ * card: panels, pictures, charts (graph_block: where its text goes) */
+static void card_block(int gi, lv_area_t *a)
 {
 #if LAYOUT_GRID
     {
@@ -2965,6 +3002,23 @@ static void graph_block(int gi, lv_area_t *a)
         lv_coord_t h = (bottom - top) / n;
         a->x1 = 0; a->x2 = SCR_W - 1; a->y1 = top + r * h; a->y2 = a->y1 + h - 1;
     }
+}
+
+/* Where a card's text and controls go: its block, but in a rounded screen corner pulled in from
+ * the side edge as far as the arc reaches at the card's first (or last) text row, less the
+ * margin the content keeps anyway. Cards off the corners get their whole block. */
+static void graph_block(int gi, lv_area_t *a)
+{
+    card_block(gi, a);
+#if LAYOUT_GRID && BSP_CORNER_R
+    const int top = a->y1 - TOP_M + GRAPH_Y;
+    /* a graph's text is at its top only: its curve may run into a bottom corner */
+    const int bottom = KIND(GPG(gi), GROW(gi)) == LAYOUT_GRAPH ? SCR_H : SCR_H - 1 - BOTTOM_M - a->y2 + GRAPH_Y;
+    const int dx = LV_MAX(grid_corner_dx(BSP_CORNER_R, top), grid_corner_dx(BSP_CORNER_R, bottom)) - TEXT_PAD / 2;
+    if (dx <= 0) return;
+    if (a->x1 <= 0) a->x1 += dx;
+    if (a->x2 >= SCR_W - 1) a->x2 -= dx;
+#endif
 }
 
 /* Each graph block: name at the top, value below it, chart under both */
@@ -3059,7 +3113,7 @@ static void create_graph(lv_obj_t *page)
 
     /* line chart below the value to the bottom of the block, no axes or grid */
     lv_area_t b;
-    graph_block(s_gi, &b);
+    card_block(s_gi, &b);
     s_chart = lv_chart_create(page);
     lv_coord_t top = y + ((const lv_font_t *)VFONT)->line_height + 2;
     lv_obj_set_size(s_chart, lv_area_get_width(&b), LV_MAX(b.y2 + 1 - top, 10));
@@ -3290,7 +3344,7 @@ static void create_pages(lv_obj_t *scr)
     lv_obj_clear_flag(s_title_icon, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_img_recolor_opa(s_title_icon, LV_OPA_COVER, 0);
     /* centred on y = 19, like the Wi-Fi symbol and HA dot on the right */
-    lv_obj_set_pos(s_title_icon, 8, 19 - TITLE_ICON / 2);
+    lv_obj_set_pos(s_title_icon, 8 + BSP_CORNER_PAD, 19 + BSP_CORNER_PAD / 4 - TITLE_ICON / 2);
     title_update();
     apply_temp_theme(s_light);
 }
@@ -3583,7 +3637,24 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text, lv_color_t colo
 #define CFG_W        SCR_W
 #define CFG_H        SCR_H
 #define CFG_EDGE     24   /* a drag must start this close to the top edge to open */
-#define CFG_HDR_H    36
+#define CFG_HDR_H    CFG_PX(36)
+/* Config panel and dashboard chooser text and touch sizes. A dense screen (AMOLED 1.8, ~320 ppi)
+ * sets BSP_UI_SCALE in its bsp_board.h: bigger fonts and rows, as on the others in mm. */
+#ifndef BSP_UI_SCALE
+#define BSP_UI_SCALE 100   /* percent */
+#endif
+#define CFG_PX(v)    ((v) * BSP_UI_SCALE / 100)
+#if BSP_UI_SCALE >= 130
+#define CFG_F14      lv_font_latin_20
+#define CFG_F16      lv_font_latin_22
+#define CFG_F20      lv_font_latin_28
+#define CFG_F22      lv_font_latin_28
+#else
+#define CFG_F14      lv_font_latin_14
+#define CFG_F16      lv_font_latin_16
+#define CFG_F20      lv_font_latin_20
+#define CFG_F22      lv_font_latin_22
+#endif
 enum { CS_HOME, CS_DISPLAY, CS_PRES, CS_NIGHT, CS_FW, CS_DASH, CS_VIEW, CS_SCRTO, CS_NET, CS_COUNT };
 static const char *const s_cfg_titles[CS_COUNT] = {
     "Settings", "Display", "Presentation", "Night", "Firmware", "Dashboard", "View", "Turn off", "Network"};
@@ -4050,7 +4121,7 @@ static lv_coord_t s_drag_start_x, s_drag_start_y;
 
 /* ---- Panel building blocks. Every screen is a column of these, full width, so all
  * screens line up the same in both orientations. */
-#define CFG_ROW_H    (s_landscape ? 34 : 40)
+#define CFG_ROW_H    CFG_PX(s_landscape ? 34 : 40)
 #define CFG_INNER_W  (CFG_W - 20)
 #define CFG_TEXT     (s_light ? lv_color_hex(0x1C1C1E) : lv_color_white())
 #define CFG_ACCENT   theme_col(s_light, THEME_PRIMARY, s_light ? 0x0B7FAB : 0x18BCF2)
@@ -4085,13 +4156,13 @@ static lv_obj_t *cfg_row(const char *label, lv_event_cb_t cb, void *ud, bool ena
     lv_obj_set_style_border_side(r, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(r, 1, 0);
     lv_obj_set_style_border_color(r, CFG_LINE, 0);
-    lv_obj_set_style_pad_hor(r, 10, 0);
+    lv_obj_set_style_pad_hor(r, CFG_PX(10) + BSP_SAFE_INSET, 0);
     if (cb && enabled) cfg_tappable(r, cb, ud);
     lv_obj_t *l = lv_label_create(r);
     lv_label_set_text(l, label);
     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_max_width(l, CFG_W - 20, 0);   /* cfg_value() narrows it */
-    lv_obj_set_style_text_font(l, &lv_font_latin_16, 0);
+    lv_obj_set_style_max_width(l, CFG_W - 2 * (CFG_PX(10) + BSP_SAFE_INSET), 0);   /* cfg_value() narrows it */
+    lv_obj_set_style_text_font(l, &CFG_F16, 0);
     lv_obj_set_style_text_color(l, enabled ? CFG_TEXT : COL_SEC(s_light), 0);
     lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
     return r;
@@ -4106,17 +4177,17 @@ static void cfg_value(lv_obj_t *row, const char *text, bool chevron)
     /* whatever the label leaves */
     lv_point_t ls;
     lv_obj_t *l = lv_obj_get_child(row, 0);
-    lv_txt_get_size(&ls, lv_label_get_text(l), &lv_font_latin_16, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    lv_coord_t lw = LV_MIN(ls.x, CFG_W - 20 - 40);     /* the value keeps at least 40 px */
+    lv_txt_get_size(&ls, lv_label_get_text(l), &CFG_F16, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    lv_coord_t lw = LV_MIN(ls.x, CFG_W - 2 * (CFG_PX(10) + BSP_SAFE_INSET) - CFG_PX(40));     /* the value keeps at least 40 px (scaled) */
     lv_obj_set_style_max_width(l, lw, 0);
-    lv_obj_set_style_max_width(v, CFG_W - 20 - lw - (chevron ? 16 : 0) - 6, 0);
-    lv_obj_set_style_text_font(v, &lv_font_latin_14, 0);
+    lv_obj_set_style_max_width(v, CFG_W - 2 * (CFG_PX(10) + BSP_SAFE_INSET) - lw - (chevron ? CFG_PX(16) : 0) - 6, 0);
+    lv_obj_set_style_text_font(v, &CFG_F14, 0);
     lv_obj_set_style_text_color(v, COL_SEC(s_light), 0);
-    lv_obj_align(v, LV_ALIGN_RIGHT_MID, chevron ? -16 : 0, 0);
+    lv_obj_align(v, LV_ALIGN_RIGHT_MID, chevron ? -CFG_PX(16) : 0, 0);
     if (!chevron) return;
     lv_obj_t *c = lv_label_create(row);
     lv_label_set_text(c, LV_SYMBOL_RIGHT);
-    lv_obj_set_style_text_font(c, &lv_font_latin_14, 0);
+    lv_obj_set_style_text_font(c, &CFG_F14, 0);
     lv_obj_set_style_text_color(c, COL_SEC(s_light), 0);
     lv_obj_align(c, LV_ALIGN_RIGHT_MID, 0, 0);
 }
@@ -4135,7 +4206,7 @@ static void cfg_toggle(const char *label, bool on, lv_event_cb_t cb)
     lv_obj_t *sw = lv_switch_create(r);
     lv_obj_clear_flag(sw, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(sw, LV_OBJ_FLAG_EVENT_BUBBLE);
-    lv_obj_set_size(sw, 40, 22);
+    lv_obj_set_size(sw, CFG_PX(40), CFG_PX(22));
     lv_obj_set_style_bg_color(sw, CFG_FILL, LV_PART_MAIN);
     lv_obj_set_style_bg_color(sw, CFG_ACCENT, LV_PART_INDICATOR | LV_STATE_CHECKED);
     lv_obj_set_style_bg_color(sw, lv_color_white(), LV_PART_KNOB);
@@ -4151,7 +4222,7 @@ static void cfg_option(const char *label, bool chosen, lv_event_cb_t cb, int i)
     lv_obj_set_style_text_color(lv_obj_get_child(r, 0), CFG_ACCENT, 0);
     lv_obj_t *c = lv_label_create(r);
     lv_label_set_text(c, LV_SYMBOL_OK);
-    lv_obj_set_style_text_font(c, &lv_font_latin_16, 0);
+    lv_obj_set_style_text_font(c, &CFG_F16, 0);
     lv_obj_set_style_text_color(c, CFG_ACCENT, 0);
     lv_obj_align(c, LV_ALIGN_RIGHT_MID, 0, 0);
 }
@@ -4162,10 +4233,10 @@ static void cfg_caption(const char *text)
     lv_obj_t *l = lv_label_create(s_cfg_body);
     lv_label_set_text(l, text);
     lv_obj_set_width(l, CFG_W);
-    lv_obj_set_style_pad_left(l, 10, 0);
-    lv_obj_set_style_pad_top(l, 8, 0);
-    lv_obj_set_style_pad_bottom(l, 4, 0);
-    lv_obj_set_style_text_font(l, &lv_font_latin_14, 0);
+    lv_obj_set_style_pad_hor(l, CFG_PX(10) + BSP_SAFE_INSET, 0);   /* as the rows' text */
+    lv_obj_set_style_pad_top(l, CFG_PX(8), 0);
+    lv_obj_set_style_pad_bottom(l, CFG_PX(4), 0);
+    lv_obj_set_style_text_font(l, &CFG_F14, 0);
     lv_obj_set_style_text_color(l, COL_SEC(s_light), 0);
 }
 
@@ -4203,7 +4274,7 @@ static void cfg_segmented(const char *a, const char *b, int sel, lv_event_cb_t c
         lv_obj_set_flex_grow(o, 1);
         lv_obj_set_style_radius(o, 6, 0);
         cfg_tappable(o, cb, (void *)(intptr_t)i);
-        cfg_center_label(o, i ? b : a, &lv_font_latin_14);
+        cfg_center_label(o, i ? b : a, &CFG_F14);
     }
 }
 
@@ -4221,11 +4292,11 @@ static void cfg_stepper(int pct, lv_event_cb_t cb)
     for (int i = 0; i < 2; i++) {
         lv_obj_t *b = cfg_fill_box(s, CFG_ROW_H, CFG_ROW_H, false);
         cfg_tappable(b, cb, (void *)(intptr_t)(i ? 1 : -1));
-        cfg_center_label(b, i ? LV_SYMBOL_PLUS : LV_SYMBOL_MINUS, &lv_font_latin_16);
+        cfg_center_label(b, i ? LV_SYMBOL_PLUS : LV_SYMBOL_MINUS, &CFG_F16);
         if (i) break;
         lv_obj_t *v = lv_label_create(s);
         lv_label_set_text_fmt(v, "%d %%", pct);
-        lv_obj_set_style_text_font(v, &lv_font_latin_22, 0);
+        lv_obj_set_style_text_font(v, &CFG_F22, 0);
         lv_obj_set_style_text_color(v, CFG_TEXT, 0);
     }
     lv_obj_t *bar = lv_bar_create(w);
@@ -4250,7 +4321,7 @@ static void cfg_button(const char *text, lv_event_cb_t cb, bool enabled)
     lv_obj_set_size(s, CFG_W, 8);
     lv_obj_t *b = cfg_fill_box(s_cfg_body, CFG_INNER_W, CFG_ROW_H, false);
     if (enabled) cfg_tappable(b, cb, NULL);
-    lv_obj_t *l = cfg_center_label(b, text, &lv_font_latin_16);
+    lv_obj_t *l = cfg_center_label(b, text, &CFG_F16);
     if (!enabled) lv_obj_set_style_text_color(l, COL_SEC(s_light), 0);
 }
 
@@ -4404,7 +4475,7 @@ static void cfg_build_screen(void)
         lv_obj_set_style_pad_top(s_fw_status, 8, 0);
         lv_label_set_long_mode(s_fw_status, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(s_fw_status, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_font(s_fw_status, &lv_font_latin_14, 0);
+        lv_obj_set_style_text_font(s_fw_status, &CFG_F14, 0);
         lv_obj_set_style_text_color(s_fw_status, COL_SEC(s_light), 0);
         lv_label_set_text_static(s_fw_status, s_fw_msg);
         if (!s_fw_timer) s_fw_timer = lv_timer_create(fw_poll, 250, NULL);
@@ -4452,8 +4523,8 @@ static void cfg_build(void)
         if (icons[i]) { if (home) lv_obj_clear_flag(icons[i], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(icons[i], LV_OBJ_FLAG_HIDDEN); }
     const lv_coord_t room = CFG_W - 20 - (home ? 44 : 0);
     lv_point_t ts;
-    lv_txt_get_size(&ts, lv_label_get_text(s_cfg_title), &lv_font_latin_20, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    const lv_font_t *tf = ts.x > room ? &lv_font_latin_16 : &lv_font_latin_20;
+    lv_txt_get_size(&ts, lv_label_get_text(s_cfg_title), &CFG_F20, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    const lv_font_t *tf = ts.x > room ? &CFG_F16 : &CFG_F20;
     lv_obj_set_style_text_font(s_cfg_title, tf, 0);
 
     cfg_build_screen();
@@ -4746,11 +4817,11 @@ static void create_ui(void)
     /* Header: the title after a close (list) or back (detail screens) arrow; tap it */
     s_cfg_back = cfg_box(s_cfg);
     lv_obj_set_size(s_cfg_back, LV_SIZE_CONTENT, CFG_HDR_H);
-    lv_obj_set_style_pad_hor(s_cfg_back, 10, 0);
+    lv_obj_set_style_pad_hor(s_cfg_back, CFG_PX(10) + BSP_CORNER_PAD, 0);
     lv_obj_add_flag(s_cfg_back, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s_cfg_back, cfg_back_cb, LV_EVENT_CLICKED, NULL);
     s_cfg_title = lv_label_create(s_cfg_back);
-    lv_obj_set_style_text_font(s_cfg_title, &lv_font_latin_20, 0);
+    lv_obj_set_style_text_font(s_cfg_title, &CFG_F20, 0);
     lv_obj_align(s_cfg_title, LV_ALIGN_LEFT_MID, 0, 0);
 
     /* Body: the current screen's rows, below the header */
@@ -4987,7 +5058,7 @@ static void choose_open(bool dashboards)
     lv_obj_set_size(s_choose, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(s_choose, lv_color_hex(s_light ? 0xF2F2F7 : 0x101317), 0);
     lv_obj_set_style_bg_opa(s_choose, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(s_choose, 8, 0);
+    lv_obj_set_style_pad_all(s_choose, 8 + BSP_CORNER_PAD, 0);
     lv_obj_set_style_pad_row(s_choose, 6, 0);
     lv_obj_set_flex_flow(s_choose, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_flag(s_choose, LV_OBJ_FLAG_CLICKABLE);   /* swallows taps and swipes */
@@ -4996,7 +5067,7 @@ static void choose_open(bool dashboards)
 
     lv_obj_t *t = lv_label_create(s_choose);
     lv_label_set_text(t, dashboards ? "Choose a dashboard" : "Choose a view");
-    lv_obj_set_style_text_font(t, &lv_font_latin_16, 0);
+    lv_obj_set_style_text_font(t, &CFG_F16, 0);
     lv_obj_set_style_text_color(t, text, 0);
 
     lv_obj_t *list = lv_obj_create(s_choose);
@@ -5010,19 +5081,19 @@ static void choose_open(bool dashboards)
     for (int i = 0; i < n; i++) {
         lv_obj_t *r = lv_obj_create(list);
         lv_obj_remove_style_all(r);
-        lv_obj_set_size(r, LV_PCT(100), 44);
+        lv_obj_set_size(r, LV_PCT(100), CFG_PX(44));
         lv_obj_set_style_radius(r, 10, 0);
         lv_obj_set_style_bg_color(r, lv_color_hex(s_light ? 0xFFFFFF : 0x24282F), 0);
         lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(r, lv_color_hex(0x18BCF2), LV_STATE_PRESSED);
-        lv_obj_set_style_pad_hor(r, 10, 0);
+        lv_obj_set_style_pad_hor(r, CFG_PX(10), 0);
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(r, choose_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_t *l = lv_label_create(r);
         lv_obj_set_width(l, LV_PCT(100));
         lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
         lv_label_set_text(l, items[i].title[0] ? items[i].title : items[i].path);
-        lv_obj_set_style_text_font(l, &lv_font_latin_16, 0);
+        lv_obj_set_style_text_font(l, &CFG_F16, 0);
         lv_obj_set_style_text_color(l, text, 0);
         lv_obj_center(l);
     }
@@ -5208,6 +5279,9 @@ static esp_err_t app_lvgl_init(void)
     PANEL_GAP(BSP_PANEL_GAP_Y, BSP_PANEL_GAP_X);
 #else
     PANEL_GAP(BSP_PANEL_GAP_X, BSP_PANEL_GAP_Y);
+#endif
+#if BSP_EVEN_AREAS
+    disp_cfg.rounder_cb = even_area;
 #endif
     lvgl_disp = lvgl_port_add_disp(&disp_cfg);
 

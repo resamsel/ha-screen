@@ -86,3 +86,6 @@ __pycache__/
 build-thingpulse/
 sdkconfig.thingpulse
 sdkconfig.thingpulse.old
+build-amoled/
+sdkconfig.amoled
+sdkconfig.amoled.old

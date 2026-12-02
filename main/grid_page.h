@@ -17,5 +17,8 @@ int grid_page_blocks(const layout_page_t *pg, int screen_w, int screen_h, grid_b
 /* 0 = today's text size; 1 and 2 = larger steps when the block holds 1.5x / 2x what today's
  * layout needs (need_w x need_h) */
 int grid_text_step(int block_w, int block_h, int need_w, int need_h);
+/* Rounded screen corners: how far the corner arc (radius r) reaches in from the side edge at
+ * dy px from the top or bottom edge (0 once dy >= r) */
+int grid_corner_dx(int r, int dy);
 /* only digits, space and . , - + % : (the glyphs of the clock fonts the big steps use) */
 bool grid_text_is_numeric(const char *s);

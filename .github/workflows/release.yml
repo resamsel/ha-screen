@@ -2,7 +2,8 @@ name: Release
 
 # Pushing a tag vMAJOR.MINOR.PATCH (e.g. v1.2.0) builds the firmware with the tag as its version
 # and publishes a GitHub release. The boards' "Update" button (config panel, Firmware page)
-# installs the latest release's ha-screen.bin (ThingPulse: ha-screen-thingpulse.bin) and
+# installs the latest release's ha-screen.bin (ThingPulse: ha-screen-thingpulse.bin, AMOLED 1.8:
+# ha-screen-amoled.bin) and
 # mdi_icons.bin (issue #14).
 # Tags with a suffix (v1.2.0-rc.1) become pre-releases, which "latest" - and so the boards - skip.
 on:
@@ -35,11 +36,13 @@ jobs:
         run: |
           . $IDF_PATH/export.sh
           echo "$GITHUB_REF_NAME" > version.txt   # the app version the board shows and compares
-          # both boards (docs/development.md "Boards"); *-full.bin: one image for the first USB flash at 0x0
+          # all boards (docs/development.md "Boards"); *-full.bin: one image for the first USB flash at 0x0
           idf.py build
           tools/package_release.sh waveshare dist
           tools/idf-thingpulse.sh build
           tools/package_release.sh thingpulse dist
+          tools/idf-amoled.sh build
+          tools/package_release.sh amoled dist
           (cd dist && sha256sum * > SHA256SUMS)
       - name: Publish
         uses: softprops/action-gh-release@v2

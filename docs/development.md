@@ -15,19 +15,24 @@ Add a case to `test/layout_test.c` or `test/names_test.c` for every parser or na
 
 ## Boards
 
-| | Waveshare ESP32-C6-Touch-LCD-1.47 | ThingPulse ePulse Feather + 3.5" wing |
-|---|---|---|
-| Build | `idf.py build` | `tools/idf-thingpulse.sh build` |
-| Build dir / sdkconfig / lock | `build/`, `sdkconfig`, `dependencies.lock` | `build-thingpulse/`, `sdkconfig.thingpulse` (git-ignored), `dependencies.lock.esp32` |
-| Board code | `components/esp_bsp/waveshare_c6_147/` | `components/esp_bsp/thingpulse_epulse_35/` |
-| Partition table | `partitions.csv` | `partitions.thingpulse.csv` |
-| Release assets | `ha-screen.bin`, `ha-screen-full.bin` | `ha-screen-thingpulse.bin`, `ha-screen-thingpulse-full.bin` |
-| Console / screenshots | USB-Serial-JTAG | UART0 at 1 Mbaud (`tools/screenshot.py <port> out.png --baud=1000000`) |
+| | Waveshare ESP32-C6-Touch-LCD-1.47 | ThingPulse ePulse Feather + 3.5" wing | Waveshare ESP32-C6-Touch-AMOLED-1.8 |
+|---|---|---|---|
+| Build | `idf.py build` | `tools/idf-thingpulse.sh build` | `tools/idf-amoled.sh build` |
+| Build dir / sdkconfig / lock | `build/`, `sdkconfig`, `dependencies.lock` | `build-thingpulse/`, `sdkconfig.thingpulse` (git-ignored), `dependencies.lock.esp32` | `build-amoled/`, `sdkconfig.amoled` (git-ignored), `dependencies.lock.amoled` |
+| Board code | `components/esp_bsp/waveshare_c6_147/` | `components/esp_bsp/thingpulse_epulse_35/` | `components/esp_bsp/waveshare_c6_amoled_18/` |
+| Partition table | `partitions.csv` | `partitions.thingpulse.csv` | `partitions.amoled.csv` (16 MB) |
+| Layout | stacked, 12 pages | card grid, 12 pages | card grid, 4 pages |
+| Release assets | `ha-screen.bin`, `ha-screen-full.bin` | `ha-screen-thingpulse.bin`, `ha-screen-thingpulse-full.bin` | `ha-screen-amoled.bin`, `ha-screen-amoled-full.bin` |
+| Console / screenshots | USB-Serial-JTAG | UART0 at 1 Mbaud (`tools/screenshot.py <port> out.png --baud=1000000`) | USB-Serial-JTAG |
 
 The board is a build-time choice (`HA_SCREEN_BOARD` in `main/Kconfig.projbuild`), picked by the
-target: `sdkconfig.defaults.esp32` sets everything the ThingPulse needs. Both builds share
-`managed_components/`, which the component manager swaps on each switch (slow, harmless).
-`tools/package_release.sh <waveshare|thingpulse> <dir>` writes a board's release files.
+target: `sdkconfig.defaults.esp32` sets everything the ThingPulse needs. The AMOLED 1.8 shares the
+C6 with the LCD-1.47, so its wrapper adds `sdkconfig.defaults.amoled`, which picks it. The builds
+share `managed_components/`, which the component manager swaps on each switch (slow, harmless);
+the component manager can't read the board choice, so every C6 build fetches the AMOLED's drivers
+too (`main/idf_component.yml`), and `components/esp_bsp` requires both C6 boards' drivers (its
+requirements are read before the sdkconfig exists); only the sources follow the board.
+`tools/package_release.sh <waveshare|thingpulse|amoled> <dir>` writes a board's release files.
 
 **ThingPulse first flash** (the factory firmware is gone afterwards; save it first with
 `esptool.py read_flash 0 0x800000 backup.bin`):
@@ -44,12 +49,39 @@ held at power-on starts the ROM downloader, so the setup portal is opened by hol
 was first flashed with. An image for the other chip fails on the first write ("Wrong board
 image") before anything is switched.
 
+**AMOLED 1.8 first flash** (save the factory firmware first:
+`esptool.py read_flash 0 0x1000000 backup.bin`):
+
+```bash
+tools/idf-amoled.sh -p /dev/cu.usbmodem-XXXX flash        # from source
+esptool.py --chip esp32c6 -p /dev/cu.usbmodem-XXXX -b 460800 write_flash 0x0 ha-screen-amoled-full.bin   # from a release
+```
+
+Both C6 images pass the OTA chip check, so an LCD-1.47 image would install on the AMOLED and the
+other way round; only the per-board OTA URL keeps them apart.
+
+**AMOLED 1.8 display**: two variants, told apart by the touch controller at boot (V2: CST820 at
+0x15 with a CO5300 panel; V1: FT3168 at 0x38 with an SH8601). Both panels speak the same QSPI
+protocol, so the SH8601 driver runs both with each one's init commands; the CO5300's picture sits
+16 px into its RAM. Panel and touch resets go through the TCA9554 IO expander, brightness is the
+panel's 0x51 command (no backlight). The panels take only areas that start and end on even pixels
+(`BSP_EVEN_AREAS`: an LVGL rounder in `main.c`) and can't swap x and y, and LVGL 8's software
+rotation flushes odd-height stripes, so `bsp_display.c` hands LVGL a panel handle that turns each
+area into a buffer of its own (so LVGL gets one draw buffer, not two). No PSRAM: the grid
+layout's static buffers limit it to 4 pages (`HA_SCREEN_MAX_PAGES`) and the draw buffer to 20
+lines.
+The screen is dense (~320 ppi) and has rounded corners: `BSP_UI_SCALE` (140 %) makes the
+config panel's and dashboard chooser's text and rows bigger. Cards still fill the screen to its
+edges, but a card in a corner keeps its text and controls clear of the arc (`BSP_CORNER_R`, the
+radius; only as far as the arc reaches at its first or last text row), and `BSP_CORNER_PAD` moves
+the status icons, page title and config header in from the corners (all 0 / 100 % on the other boards). V1 is untested.
+
 **ThingPulse display**: the ILI9488 takes 18-bit pixels over SPI; its driver converts RGB565,
 but expects native byte order while LVGL renders swapped (`CONFIG_LV_COLOR_16_SWAP`, which the
 images in `main/` are made for), so `bsp_display.c` swaps each flushed buffer back first.
 
 **Grid layout** (`main/grid.c`, `main/grid_page.c`, `LAYOUT_GRID` in `main/layout.c`): see the
-README's "ThingPulse: HA's card grid". Default card sizes are HA's `getGridOptions()` per card
+README's "ThingPulse and AMOLED 1.8: HA's card grid". Default card sizes are HA's `getGridOptions()` per card
 (frontend 20261028.8, noted in `layout.c`); check them when HA changes its cards.
 
 ## Flashing without a global esptool
@@ -76,7 +108,8 @@ fits a slot), the `cache` and `otadata`. NVS stays where it was, so a board keep
 - **First time on this layout** (boards from before issue #14 had one 6 MB `factory` app): flash
   everything over USB once, as above. After that, updates go over the air.
 - **USB flashing later**: writing only the app to `0x10000` doesn't run it when the board last
-  updated into `ota_1`; also write `ota_data_initial.bin` to `0x7f0000` (resets to `ota_0`).
+  updated into `ota_1`; also write `ota_data_initial.bin` to `0x7f0000` (AMOLED 1.8: `0xab0000`;
+  resets to `ota_0`).
 - **Icons** come with an update: after writing a new app, *Update* streams the release's
   `mdi_icons.bin` (next to `ha-screen.bin`) and compares it with the `icons` partition; only if
   it differs is it downloaded again and written (no RAM for 2.3 MB, so two passes). The magic
@@ -194,3 +227,9 @@ Release assets:
 | `bootloader.bin`, `partition-table.bin`, `ota_data_initial.bin` | USB at `0x0`, `0x8000`, `0x7f0000` |
 | `ha-screen-full.bin` | everything in one image, USB at `0x0`. **Erases the board's settings** (Wi-Fi, HA, name): for a new board or a recovery; to keep settings flash the files above |
 | `SHA256SUMS` | checksums |
+
+The offsets above are the LCD-1.47's (`partitions.csv`). The other boards have their own
+`<prefix>-` files and offsets: ThingPulse icons `0x550000`, otadata `0x7f0000`
+(`partitions.thingpulse.csv`); AMOLED 1.8 icons `0x810000`, otadata `0xab0000`
+(`partitions.amoled.csv`). When in doubt, flash `<prefix>-full.bin` at `0x0`, or use the build's
+`flash_args`.

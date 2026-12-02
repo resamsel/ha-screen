@@ -7,7 +7,6 @@
 
 #include "esp_log.h"
 
-#include "bsp_i2c.h"
 
 static const char *TAG = "bsp_qmi8658";
 #define ACC_SENSITIVITY (4 / 32768.0f) // 每LSB对应的加速度（单位为g）

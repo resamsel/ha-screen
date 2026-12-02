@@ -94,8 +94,21 @@ static void fixture(void)
     assert(!b[5].shown && !b[6].shown); /* the later heading would need row 7: it and the last tile are cut off */
 }
 
+static void corner_dx(void)
+{
+    assert(grid_corner_dx(0, 0) == 0);          /* square corners */
+    assert(grid_corner_dx(48, 0) == 48);        /* the very edge row: the whole radius */
+    assert(grid_corner_dx(48, 6) == 25);        /* 48 - floor(sqrt(48^2 - 42^2)) = 48 - 23 */
+    assert(grid_corner_dx(48, 14) == 15);       /* near the diagonal: 48 - floor(33.9) */
+    assert(grid_corner_dx(48, 47) == 1);
+    assert(grid_corner_dx(48, 48) == 0);
+    assert(grid_corner_dx(48, 200) == 0);
+    assert(grid_corner_dx(48, -3) == 48);
+}
+
 int main(void)
 {
+    corner_dx();
     page_blocks_stack_items();
     page_blocks_empty_spot_and_cutoff();
     page_blocks_orientation_recut();

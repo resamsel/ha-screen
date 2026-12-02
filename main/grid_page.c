@@ -35,6 +35,16 @@ int grid_text_step(int block_w, int block_h, int need_w, int need_h)
     return 0;
 }
 
+int grid_corner_dx(int r, int dy)
+{
+    if (r <= 0 || dy >= r) return 0;
+    if (dy < 0) dy = 0;
+    const int e = r - dy;                       /* rows above the arc's centre */
+    int s = 0;
+    while ((s + 1) * (s + 1) <= r * r - e * e) s++;   /* floor(sqrt), no libm */
+    return r - s;
+}
+
 bool grid_text_is_numeric(const char *s)
 {
     if (!s || !*s) return false;

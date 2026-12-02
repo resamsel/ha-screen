@@ -5,10 +5,24 @@ dependencies:
   espressif/esp_lvgl_port: "^2.5.0"
   espressif/button: "^4.1.0"
   espressif/esp_websocket_client: "^1.2.3"  # ThingPulse ePulse Feather + 3.5" FeatherWing only
-  espressif/esp_lcd_touch_ft5x06:
+  espressif/esp_lcd_touch_ft5x06:   # ThingPulse; AMOLED 1.8 V1 (FT3168)
     version: "^1.0.7"
+  # Waveshare ESP32-C6-Touch-AMOLED-1.8: QSPI AMOLED (SH8601 on V1, CO5300 on V2, both driven by
+  # the SH8601 driver with their own init commands), CST820 touch, TCA9554 IO expander (resets).
+  # The component manager can't test the board (a Kconfig choice), so every C6 build fetches
+  # them; only the AMOLED's esp_bsp links them.
+  espressif/esp_lcd_sh8601:
+    version: "~2.0.1"
     rules:
-      - if: "target == esp32"
+      - if: "target == esp32c6"
+  espressif/esp_lcd_touch_cst816s:
+    version: "^1.1.1"
+    rules:
+      - if: "target == esp32c6"
+  espressif/esp_io_expander_tca9554:
+    version: "^2.0.0"
+    rules:
+      - if: "target == esp32c6"
   atanisoft/esp_lcd_ili9488:
     version: "^1.0.10"
     rules:
