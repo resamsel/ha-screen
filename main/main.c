@@ -22,6 +22,7 @@
 #include "provision.h"
 #include "icons.h"
 #include "touchfx.h"
+#include "wx_layout.h"
 #include "ota.h"
 
 #include "bsp_board.h"
@@ -1327,7 +1328,7 @@ static void wx_draw_icon(lv_obj_t *p, int S, const char *c)
         lv_obj_t *l = lv_label_create(e);
         lv_label_set_text(l, "!");
         lv_obj_set_style_text_color(l, lv_color_white(), 0);
-        lv_obj_set_style_text_font(l, &lv_font_montserrat_22, 0);
+        lv_obj_set_style_text_font(l, S >= 96 ? &lv_font_latin_36 : &lv_font_montserrat_22, 0);
         lv_obj_center(l);
         return;
     }
@@ -1348,7 +1349,7 @@ static void wx_draw_icon(lv_obj_t *p, int S, const char *c)
         lv_obj_t *b = lv_label_create(p);
         lv_label_set_text(b, LV_SYMBOL_CHARGE);
         lv_obj_set_style_text_color(b, lv_color_hex(0xFDD93C), 0);
-        lv_obj_set_style_text_font(b, S >= 44 ? &lv_font_latin_20 : &lv_font_latin_16, 0);
+        lv_obj_set_style_text_font(b, S >= 96 ? &lv_font_latin_36 : S >= 44 ? &lv_font_latin_20 : &lv_font_latin_16, 0);
         lv_obj_set_pos(b, S * 42 / 100, y - S / 20);
     }
     int n = !strcmp(c, "pouring") ? 5 : 3, dw = LV_MAX(S / 16, 2);
@@ -1362,6 +1363,55 @@ static void wx_draw_icon(lv_obj_t *p, int S, const char *c)
     }
 }
 
+#define WX_BIG (-2)                       /* bg user data of a card in the big layout */
+static wx_geom_t s_wx_geom[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
+static const lv_font_t *const WX_CLOCK[WX_CLOCK_N] = {
+    &lv_font_clock_24, &lv_font_clock_28, &lv_font_clock_32, &lv_font_clock_36, &lv_font_clock_40,
+    &lv_font_clock_44, &lv_font_clock_48, &lv_font_clock_56, &lv_font_clock_64, &lv_font_clock_72,
+};
+
+/* Width of the widest likely temperature in each clock font, for wx_layout */
+static const int *wx_digit_w(void)
+{
+    static int dw[WX_CLOCK_N];
+    if (!dw[0])
+        for (int k = 0; k < WX_CLOCK_N; k++) {
+            lv_point_t sz;
+            lv_txt_get_size(&sz, "-88.8", WX_CLOCK[k], 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            dw[k] = sz.x;
+        }
+    return dw;
+}
+
+static int wx_text_w(lv_obj_t *l)
+{
+    lv_point_t sz;
+    lv_txt_get_size(&sz, lv_label_get_text(l), lv_obj_get_style_text_font(l, 0), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return sz.x;
+}
+
+/* Big layout: icon and temperature centred as a pair, condition and humidity centred below */
+static void wx_place_big(int pg, int i, int w, int h)
+{
+    const wx_geom_t *g = &s_wx_geom[pg][i];
+    lv_obj_t *ic = s_wx_icon[pg][i], *t = s_wx_temp[pg][i], *u = s_wx_unit[pg][i];
+    lv_obj_t *c = s_wx_cond[pg][i], *hm = s_wx_hum[pg][i];
+    int S = g->icon, top = g->show_name ? 18 : 0, row_h = h - top - 40;
+    int tw = wx_text_w(t), uw = wx_text_w(u), th = lv_font_get_line_height(lv_obj_get_style_text_font(t, 0));
+    int x = LV_MAX((w - (S + 12 + tw + 3 + uw)) / 2, 0), y = top + (row_h - S) / 2;
+    lv_obj_set_pos(ic, x, y);
+    lv_obj_set_pos(t, x + S + 12, top + (row_h - th) / 2);
+    lv_obj_set_pos(u, x + S + 12 + tw + 3, top + (row_h - th) / 2 + th / 8);
+    int hw = hm && lv_label_get_text(hm)[0] ? wx_text_w(hm) : 0, gap = hw ? 10 : 0;
+    int cw = LV_MIN(wx_text_w(c), w - 2 * WX_PAD - hw - gap);
+    lv_obj_set_width(c, LV_MAX(cw, 20));
+    int cx = (w - (cw + gap + hw)) / 2, cy = h - 40 + 6;
+    lv_obj_set_pos(c, cx, cy);
+    lv_obj_set_pos(hm, cx + cw + gap, cy + 6);
+}
+
+static void wx_place(int pg, int i);
+
 static void create_weather(lv_obj_t *page, int pg, int i)
 {
     lv_area_t blk;
@@ -1372,12 +1422,15 @@ static void create_weather(lv_obj_t *page, int pg, int i)
     int side_t = side * 6 / 10, w_t = w - 2 * side_t;
     w -= 2 * side;
     s_fc_box[pg][i] = NULL;
-    if ((s_layout.pages[pg].items[i].flags & LAYOUT_WX_FORECAST) && h - FC_H - FC_BOTTOM - FC_TOP >= (w < 240 ? 100 : 64)) {
-        h -= FC_H + FC_BOTTOM + FC_TOP;   /* current weather on top (moved down a little), forecast row below */
+    bool fc_on = s_layout.pages[pg].items[i].flags & LAYOUT_WX_FORECAST;
+    const wx_geom_t g = s_wx_geom[pg][i] = wx_layout(w, h, fc_on, wx_digit_w());   /* big layout on large blocks */
+    int fch = g.big ? g.fc_h : FC_H;
+    if (fc_on && (g.big || h - FC_H - FC_BOTTOM - FC_TOP >= (w < 240 ? 100 : 64))) {
+        h -= fch + FC_BOTTOM + FC_TOP;    /* current weather on top (moved down a little), forecast row below */
         lv_obj_t *fb = lv_obj_create(page);
         lv_obj_remove_style_all(fb);
         lv_obj_clear_flag(fb, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_size(fb, w, FC_H);
+        lv_obj_set_size(fb, w, fch);
         lv_obj_set_pos(fb, blk.x1 + side + CARD_INSET, blk.y1 + CARD_INSET + FC_TOP + h);
         s_fc_box[pg][i] = fb;
         blk.y1 += FC_TOP;
@@ -1390,7 +1443,7 @@ static void create_weather(lv_obj_t *page, int pg, int i)
     lv_obj_set_pos(bg, blk.x1 + side_t + CARD_INSET, blk.y1 + CARD_INSET);
     lv_color_t fg = COL_MAIN(s_light), sec = COL_SEC(s_light);
     bool stacked = w < 240 && h >= 96;    /* portrait: icon + temperature on top, text below */
-    int S = stacked ? LV_MIN(52, h / 2) : LV_MIN(52, h - 16), pad = WX_PAD;
+    int S = g.big ? g.icon : stacked ? LV_MIN(52, h / 2) : LV_MIN(52, h - 16), pad = WX_PAD;
 
     lv_obj_t *ic = lv_obj_create(bg);
     lv_obj_remove_style_all(ic);
@@ -1418,7 +1471,15 @@ static void create_weather(lv_obj_t *page, int pg, int i)
     lv_label_set_long_mode(c, LV_LABEL_LONG_DOT);
     lv_label_set_long_mode(n, LV_LABEL_LONG_DOT);
 
-    if (stacked) {
+    if (g.big) {                          /* huge icon + temperature, condition and humidity below */
+        lv_obj_set_style_text_font(t, WX_CLOCK[g.temp_font], 0);
+        lv_obj_set_style_text_font(u, g.temp_font >= 6 ? &lv_font_latin_28 : &lv_font_latin_22, 0);
+        lv_obj_set_width(n, w - 2 * pad);
+        lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(n, pad, 0);
+        if (!g.show_name) lv_obj_add_flag(n, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_user_data(bg, (void *)(intptr_t)WX_BIG);
+    } else if (stacked) {
         int top = (h - S - 8 - 26 - 18) / 2;   /* icon row, condition, name: centred */
         if (top < 4) top = 4;
         lv_obj_set_pos(ic, pad - 4, top);
@@ -1439,6 +1500,7 @@ static void create_weather(lv_obj_t *page, int pg, int i)
     s_wx_icon[pg][i] = ic; s_wx_cond[pg][i] = c; s_wx_name[pg][i] = n;
     s_wx_temp[pg][i] = t; s_wx_unit[pg][i] = u; s_wx_hum[pg][i] = hm;
     s_wx_last[pg][i][0] = 0;
+    if (g.big) wx_place(pg, i);
 }
 
 /* Temperature (number + unit) and humidity, right-aligned */
@@ -1448,6 +1510,7 @@ static void wx_place(int pg, int i)
     lv_obj_update_layout(bg);
     int w = lv_obj_get_width(bg), h = lv_obj_get_height(bg), pad = WX_PAD;
     int top = (int)(intptr_t)lv_obj_get_user_data(bg);
+    if (top == WX_BIG) { wx_place_big(pg, i, w, h); return; }
     if (top >= 0) {                       /* stacked: centre icon, condition and name (1-2 lines) */
         lv_obj_t *ic = s_wx_icon[pg][i], *c = s_wx_cond[pg][i], *n = s_wx_name[pg][i];
         int S = lv_obj_get_height(ic), ch = lv_obj_get_height(c), nh = lv_obj_get_height(n);
@@ -1505,8 +1568,21 @@ static void wx_draw_forecast(int pg, int i)
     if (!fb) return;
     lv_obj_clean(fb);
     if (!d || d->n <= 0) return;
-    int w = lv_obj_get_width(fb) - 2 * FC_SIDE, cols = LV_MIN(LV_MIN(d->n, FC_MAX), LV_MAX(w / FC_COLW, 1)), cw = w / cols;
+    const wx_geom_t *g = &s_wx_geom[pg][i];
+    int colw = g->big ? LV_MAX(g->fc_colw, FC_COLW) : FC_COLW;
+    int w = lv_obj_get_width(fb) - 2 * FC_SIDE, cols = LV_MIN(LV_MIN(d->n, FC_MAX), LV_MAX(w / colw, 1)), cw = w / cols;
     lv_color_t fg = COL_MAIN(s_light), sec = COL_SEC(s_light);
+    /* rows: day/time at the top, low at the bottom, high above it, the icon centred in between */
+    const lv_font_t *f_day = g->big && g->fc_big_text ? &lv_font_latin_16 : &lv_font_latin_12;
+    const lv_font_t *f_hi = g->big && g->fc_big_text ? &lv_font_latin_22 : &lv_font_latin_16, *f_lo = f_day;
+    int y_icon = 15, y_hi = 42, y_lo = 58, ics = 26;
+    if (g->big) {
+        int fh = lv_obj_get_height(fb), dh = lv_font_get_line_height(f_day);
+        y_lo = fh - lv_font_get_line_height(f_lo);
+        y_hi = y_lo - lv_font_get_line_height(f_hi) + 2;
+        ics = LV_MIN(g->fc_icon, y_hi - dh - 2) & ~1;
+        y_icon = dh + (y_hi - dh - ics) / 2;
+    }
     for (int k = 0; k < cols; k++) {
         const ha_forecast_t *f = &d->f[k];
         int x = FC_SIDE + k * cw;
@@ -1517,7 +1593,7 @@ static void wx_draw_forecast(int pg, int i)
         strftime(tl, sizeof(tl), d->hourly ? "%H:%M" : "%a", &tm);
         lv_obj_t *l = lv_label_create(fb);
         lv_label_set_text(l, tl);
-        lv_obj_set_style_text_font(l, &lv_font_latin_12, 0);
+        lv_obj_set_style_text_font(l, f_day, 0);
         lv_obj_set_style_text_color(l, sec, 0);
         lv_obj_set_width(l, cw);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
@@ -1525,15 +1601,15 @@ static void wx_draw_forecast(int pg, int i)
         lv_obj_t *ic = lv_obj_create(fb);
         lv_obj_remove_style_all(ic);
         lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_size(ic, 26, 26);
-        lv_obj_set_pos(ic, x + (cw - 26) / 2, 15);
-        wx_draw_icon(ic, 26, f->cond);
+        lv_obj_set_size(ic, ics, ics);
+        lv_obj_set_pos(ic, x + (cw - ics) / 2, y_icon);
+        wx_draw_icon(ic, ics, f->cond);
         lv_obj_t *hi = lv_label_create(fb), *lo = lv_label_create(fb);
         lv_label_set_text_fmt(hi, "%s°", f->hi[0] ? f->hi : "--");
         if (f->lo[0]) lv_label_set_text_fmt(lo, "%s°", f->lo);
         else lv_label_set_text(lo, "");
-        lv_obj_set_style_text_font(hi, &lv_font_latin_16, 0);
-        lv_obj_set_style_text_font(lo, &lv_font_latin_12, 0);
+        lv_obj_set_style_text_font(hi, f_hi, 0);
+        lv_obj_set_style_text_font(lo, f_lo, 0);
         lv_obj_set_style_text_color(hi, fg, 0);
         lv_obj_set_style_text_color(lo, sec, 0);
         lv_obj_t *t2[] = { hi, lo };
@@ -1542,8 +1618,8 @@ static void wx_draw_forecast(int pg, int i)
             lv_obj_set_style_text_align(t2[m], LV_TEXT_ALIGN_CENTER, 0);
             lv_label_set_long_mode(t2[m], LV_LABEL_LONG_CLIP);
         }
-        lv_obj_set_pos(hi, x, 42);
-        lv_obj_set_pos(lo, x, 58);
+        lv_obj_set_pos(hi, x, y_hi);
+        lv_obj_set_pos(lo, x, y_lo);
     }
 }
 
