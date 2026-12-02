@@ -204,6 +204,13 @@ static lv_obj_t *s_ha_icon[2];
 #define BSP_CORNER_PAD 0
 #endif
 
+/* Status line: page title, Wi-Fi icon, HA dot. Its background is STATUS_H + 4 high; the row sits
+ * on its middle. On rounded screens (BSP_CORNER_PAD) the bar grows so the row clears the corners. */
+#define STATUS_H   (30 + BSP_CORNER_PAD / 2)
+#define STATUS_MID ((STATUS_H + 4) / 2)
+#define STATUS_PAD (BSP_CORNER_PAD / 2)       /* the row's extra inset from the sides: the bar's
+                                              * middle is lower than the corners' worst part */
+
 /* Wi-Fi symbol + HA dot in the top right corner of `parent` */
 static void create_status_icons(lv_obj_t *parent, int set)
 {
@@ -213,7 +220,7 @@ static void create_status_icons(lv_obj_t *parent, int set)
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
     lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(dot, LV_ALIGN_TOP_RIGHT, -10 - BSP_CORNER_PAD, 14 + BSP_CORNER_PAD / 4);
+    lv_obj_align(dot, LV_ALIGN_TOP_RIGHT, -10 - STATUS_PAD, STATUS_MID - 5);
     lv_obj_t *wifi = lv_label_create(parent);
     lv_label_set_text(wifi, LV_SYMBOL_WIFI);
     lv_obj_set_style_text_font(wifi, &lv_font_latin_14, 0);
@@ -494,8 +501,6 @@ static int s_ts, s_vs;
 /* ---- Main screen: pages dragged left/right, with page dots at the bottom ----------
  * Sensor pages (temperature, humidity) first, then the graph page.
  * Rows share the height between the status line and the dots evenly. */
-#define STATUS_H   (30 + BSP_CORNER_PAD / 4)   /* status line: page title, Wi-Fi icon, HA dot (they sit
-                                              * BSP_CORNER_PAD / 4 lower on rounded screens) */
 /* Rounded screen corners (AMOLED 1.8, radius BSP_CORNER_R): cards still fill their blocks, but a
  * card in a corner keeps its text and controls clear of the arc (graph_block); the status icons,
  * page title and config header move BSP_CORNER_PAD more from the sides, the config rows' text
@@ -692,7 +697,7 @@ static void title_update(void)
     const layout_page_t *p = &s_layout.pages[s_page];
     lv_label_set_text(s_page_title, p->title);
     const uint8_t *bm = p->title[0] ? icon_bitmap(p->title_icon) : NULL;
-    lv_coord_t x = 10 + BSP_CORNER_PAD;
+    lv_coord_t x = 10 + STATUS_PAD;
     if (s_title_icon) {
         if (bm) {
             static uint8_t px[TITLE_ICON * TITLE_ICON / 2];
@@ -705,11 +710,11 @@ static void title_update(void)
             lv_img_cache_invalidate_src(&s_title_icon_dsc);
             lv_img_set_src(s_title_icon, &s_title_icon_dsc);
             lv_obj_clear_flag(s_title_icon, LV_OBJ_FLAG_HIDDEN);
-            x = 8 + BSP_CORNER_PAD + TITLE_ICON + 5;
+            x = 8 + STATUS_PAD + TITLE_ICON + 5;
         } else lv_obj_add_flag(s_title_icon, LV_OBJ_FLAG_HIDDEN);
     }
-    lv_obj_set_pos(s_page_title, x, 19 + BSP_CORNER_PAD / 4 - lv_font_latin_16.line_height / 2);   /* centred on the status icons */
-    lv_obj_set_width(s_page_title, SCR_W - x - 52 - BSP_CORNER_PAD);   /* short of the Wi-Fi icon and HA dot */
+    lv_obj_set_pos(s_page_title, x, STATUS_MID - lv_font_latin_16.line_height / 2);   /* centred on the status icons */
+    lv_obj_set_width(s_page_title, SCR_W - x - 52 - STATUS_PAD);   /* short of the Wi-Fi icon and HA dot */
 }
 
 /* The two text colours of the cards: MAIN for values, SEC for everything around them
@@ -3349,7 +3354,7 @@ static void create_pages(lv_obj_t *scr)
     lv_obj_clear_flag(s_title_icon, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_img_recolor_opa(s_title_icon, LV_OPA_COVER, 0);
     /* centred on y = 19, like the Wi-Fi symbol and HA dot on the right */
-    lv_obj_set_pos(s_title_icon, 8 + BSP_CORNER_PAD, 19 + BSP_CORNER_PAD / 4 - TITLE_ICON / 2);
+    lv_obj_set_pos(s_title_icon, 8 + STATUS_PAD, STATUS_MID - TITLE_ICON / 2);
     title_update();
     apply_temp_theme(s_light);
 }
