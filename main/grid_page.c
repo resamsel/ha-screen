@@ -42,6 +42,14 @@ int grid_icon_above(int block_w, int block_h, int step)
     return block_h >= 260 ? 96 : 72;
 }
 
+int grid_glance_icon(int w, int h, int text_h)
+{
+    static const int sz[] = { 96, 72, 48 };
+    for (int k = 0; k < 3; k++)
+        if (h - 16 >= text_h + 4 + sz[k] && w - 16 >= sz[k]) return sz[k];
+    return h - 8 >= text_h + 2 + 24 ? 24 : 0;
+}
+
 int grid_corner_dx(int r, int dy)
 {
     if (r <= 0 || dy >= r) return 0;

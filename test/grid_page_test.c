@@ -76,6 +76,16 @@ static void icon_above(void)
     assert(grid_icon_above(320, 300, 0) == 0);
 }
 
+static void glance_icon(void)
+{
+    assert(grid_glance_icon(92, 72, 34) == 24);
+    assert(grid_glance_icon(92, 50, 34) == 0);
+    assert(grid_glance_icon(92, 110, 34) == 48);   /* today's 2x */
+    assert(grid_glance_icon(92, 130, 34) == 72);
+    assert(grid_glance_icon(120, 160, 34) == 96);
+    assert(grid_glance_icon(60, 300, 34) == 24);   /* narrow: w - 16 = 44 holds no 48 */
+}
+
 static void numeric(void)
 {
     assert(grid_text_is_numeric("23.5") && grid_text_is_numeric("-1,2 %") && grid_text_is_numeric("12:30"));
@@ -124,6 +134,7 @@ int main(void)
     page_blocks_orientation_recut();
     text_step();
     icon_above();
+    glance_icon();
     numeric();
     fixture();
     puts("grid_page: ok");
