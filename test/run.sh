@@ -33,3 +33,5 @@ gcc -std=c11 -Wall -Werror -DLAYOUT_HOST -DLAYOUT_GRID=1 -I main -I $J main/layo
 /tmp/grid_page_test
 gcc -std=c11 -Wall -Werror -I main main/touchfx.c test/touchfx_test.c -o /tmp/touchfx_test
 /tmp/touchfx_test
+gcc -std=c11 -Wall -Werror -I main main/wx_layout.c test/wx_layout_test.c -o /tmp/wx_layout_test
+/tmp/wx_layout_test
