@@ -10,6 +10,7 @@
 #define BSP_DRAW_DOUBLE  0              /* one draw buffer: the turning panel has its own (bsp_display.c) */
 #define BSP_BUTTON_GPIO  GPIO_NUM_9     /* BOOT, low when pressed */
 #define BSP_HAS_IMU      1              /* QMI8658 */
+#define BSP_IMU_TURN     3              /* its axes are a quarter turn off the panel's (bsp_qmi8658.c) */
 #define BSP_PANEL_GAP_X  0              /* the CO5300's offset is set by bsp_display_init itself */
 #define BSP_PANEL_GAP_Y  0
 #define BSP_EVEN_AREAS   1              /* flushed areas start and end on even pixels (QSPI AMOLED) */
