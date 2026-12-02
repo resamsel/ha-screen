@@ -1406,16 +1406,21 @@ static void wx_place_big(int pg, int i, int w, int h)
     const wx_geom_t *g = &s_wx_geom[pg][i];
     lv_obj_t *ic = s_wx_icon[pg][i], *t = s_wx_temp[pg][i], *u = s_wx_unit[pg][i];
     lv_obj_t *c = s_wx_cond[pg][i], *hm = s_wx_hum[pg][i];
-    int S = g->icon, top = g->show_name ? 18 : 0, row_h = h - top - g->cond_h;
+    int S = g->icon, top = g->show_name ? 26 : 0;
     int tw = wx_text_w(t), uw = wx_text_w(u), th = lv_font_get_line_height(lv_obj_get_style_text_font(t, 0));
     int hw = lv_label_get_text(hm)[0] ? wx_text_w(hm) : 0, hh = hw ? lv_font_get_line_height(lv_obj_get_style_text_font(hm, 0)) : 0;
+    int ch = lv_font_get_line_height(lv_obj_get_style_text_font(c, 0));
+    /* name, icon row and condition as one block, centred in the area */
+    int row = LV_MAX(S, th + hh), y0 = LV_MAX((h - (top + row + 2 + ch)) / 2, 0);
+    lv_obj_set_pos(s_wx_name[pg][i], WX_PAD, y0);
+    y0 += top;
     int col_w = LV_MAX(tw + 3 + uw, hw);
-    int x = LV_MAX((w - (S + 12 + col_w)) / 2, 0), ty = top + (row_h - th - hh) / 2;
-    lv_obj_set_pos(ic, x, top + (row_h - S) / 2);
+    int x = LV_MAX((w - (S + 12 + col_w)) / 2, 0), ty = y0 + (row - th - hh) / 2;
+    lv_obj_set_pos(ic, x, y0 + (row - S) / 2);
     lv_obj_set_pos(t, x + S + 12, ty);
     lv_obj_set_pos(u, x + S + 12 + tw + 3, ty + th / 8);
     lv_obj_set_pos(hm, x + S + 12, ty + th);
-    lv_obj_set_pos(c, WX_PAD, h - g->cond_h + (g->cond_h - lv_font_get_line_height(lv_obj_get_style_text_font(c, 0))) / 2);
+    lv_obj_set_pos(c, WX_PAD, y0 + row + 2);
 }
 
 static void wx_place(int pg, int i);
@@ -1486,9 +1491,9 @@ static void create_weather(lv_obj_t *page, int pg, int i)
         lv_obj_set_style_text_font(c, g.cond_h >= 48 ? &lv_font_latin_36 : &lv_font_latin_28, 0);
         lv_obj_set_width(c, w - 2 * pad);
         lv_obj_set_style_text_align(c, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_font(n, &lv_font_latin_22, 0);
         lv_obj_set_width(n, w - 2 * pad);
         lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(n, pad, 0);
         if (!g.show_name) lv_obj_add_flag(n, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_user_data(bg, (void *)(intptr_t)WX_BIG);
     } else if (stacked) {
