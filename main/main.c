@@ -3942,13 +3942,14 @@ static lv_point_t s_tfx_pts[TFX_TRAIL][2];
 static int s_tfx_next_r, s_tfx_next_s;
 static tfx_t s_tfx;
 
+static lv_point_t s_tfx_ctr[TFX_RIPPLES];   /* each ripple's centre; its index is in the object's user data */
 static void tfx_ripple_exec(void *o, int32_t v)   /* v: 0..100 */
 {
-    int d = 8 + v * 48 / 100;
     lv_obj_t *r = o;
-    lv_coord_t cx = lv_obj_get_x(r) + lv_obj_get_width(r) / 2, cy = lv_obj_get_y(r) + lv_obj_get_height(r) / 2;
+    lv_point_t c = s_tfx_ctr[(intptr_t)lv_obj_get_user_data(r)];
+    int d = 8 + v * 48 / 100;
     lv_obj_set_size(r, d, d);
-    lv_obj_set_pos(r, cx - d / 2, cy - d / 2);
+    lv_obj_set_pos(r, c.x - d / 2, c.y - d / 2);
     lv_obj_set_style_bg_opa(r, TFX_OPA * (100 - v) / 100, 0);
 }
 static void tfx_fade_exec(void *o, int32_t v) { lv_obj_set_style_line_opa(o, v, 0); }
@@ -3983,11 +3984,11 @@ static void tfx_poll(lv_timer_t *t)
     tfx_ev_t e = tfx_step(&s_tfx, down, p.x, p.y);
     lv_color_t col = COL_ACCENT(s_light);
     if (e.kind == TFX_TAP) {
-        lv_obj_t *r = s_tfx_ripple[s_tfx_next_r++ % TFX_RIPPLES];
+        int i = s_tfx_next_r++ % TFX_RIPPLES;
+        lv_obj_t *r = s_tfx_ripple[i];
+        s_tfx_ctr[i] = (lv_point_t){e.x0, e.y0};
         lv_obj_clear_flag(r, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_color(r, col, 0);
-        lv_obj_set_size(r, 8, 8);
-        lv_obj_set_pos(r, e.x0 - 4, e.y0 - 4);
         tfx_anim(r, tfx_ripple_exec, 0, 100, TFX_RIPPLE_MS);
     } else if (e.kind == TFX_SEG) {
         int i = s_tfx_next_s++ % TFX_TRAIL;
@@ -4014,6 +4015,7 @@ static void touchfx_init(void)
         lv_obj_set_style_bg_opa(r, TFX_OPA, 0);
         lv_obj_clear_flag(r, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_user_data(r, (void *)(intptr_t)i);
         s_tfx_ripple[i] = r;
     }
     for (int i = 0; i < TFX_TRAIL; i++) {
