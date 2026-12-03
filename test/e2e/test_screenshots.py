@@ -32,8 +32,8 @@ def test_main_page(request, dev, n):
 
 
 def _differs_from_first(dev, img):
-    """Out-of-range pages show the last page again: only the first screenshot tells, so
-    compare with page 0."""
+    """Assumption, unverified on a board: asking for a page that doesn't exist leaves page 0
+    (or the current page) showing, so a screenshot identical to page 0 means "no such page"."""
     from device import diff_ratio
     dev.page(0)
     zero = dev.screenshot()
