@@ -1106,8 +1106,8 @@ static void create_button(lv_obj_t *page, int pg, int i)
         lv_obj_add_flag(s_btn_state[pg][i], LV_OBJ_FLAG_HIDDEN);
     }
     if (icon_slot(pg, i)) {
-        if (h - 12 >= text + 4 + 2 * ICON_SIZE && inner >= 2 * ICON_SIZE) ih = 2 * ICON_SIZE;
-        else if (h - 8 >= text + 2 + ICON_SIZE) ih = ICON_SIZE;
+        ih = grid_button_icon(inner, h, text);
+        if (ih) { /* fits with state */ }
         else if (h - 8 >= nh + 2 + ICON_SIZE) {   /* short: icon and name, like HA, no state line */
             ih = ICON_SIZE;
             text = nh;
