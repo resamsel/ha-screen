@@ -38,7 +38,16 @@
 typedef enum { LAYOUT_VALUES, LAYOUT_GRAPH, LAYOUT_BUTTONS, LAYOUT_CLOCK, LAYOUT_PICTURE, LAYOUT_WEATHER, LAYOUT_GAUGE, LAYOUT_GLANCE, LAYOUT_CALENDAR,
                LAYOUT_ENTITIES /* entities card: one item (row) per entity */,
                LAYOUT_THERMOSTAT, LAYOUT_MEDIA, LAYOUT_LIGHT, LAYOUT_TODO,
-               LAYOUT_HEADING /* grid only: a later heading card, a full-width label row (name = its text) */ } layout_kind_t;
+               LAYOUT_HEADING /* grid only: a later heading card, a full-width label row (name = its text) */,
+               LAYOUT_ALARM /* issue #53; after HEADING: cached layouts keep their kind numbers */ } layout_kind_t;
+
+/* alarm-panel card options (layout_item_t.flags): the card's `states`, the arm buttons shown */
+#define LAYOUT_ALARM_HOME     0x01   /* arm_home */
+#define LAYOUT_ALARM_AWAY     0x02   /* arm_away */
+#define LAYOUT_ALARM_NIGHT    0x04   /* arm_night */
+#define LAYOUT_ALARM_VACATION 0x08   /* arm_vacation */
+#define LAYOUT_ALARM_BYPASS   0x10   /* arm_custom_bypass */
+#define LAYOUT_ALARM_FLAGS    0x1F   /* HA's default (no `states`): home and away */
 
 /* clock card options (layout_item_t.flags) */
 #define LAYOUT_CLOCK_SECONDS 0x01

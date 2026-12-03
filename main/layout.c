@@ -234,6 +234,7 @@ static int auto_rows(const char *ct, int n)
     if (!strcmp(ct, "history-graph") || !strcmp(ct, "statistics-graph") || !strcmp(ct, "light")) return 5;
     if (!strcmp(ct, "media-control")) return 2;
     if (!strcmp(ct, "todo-list")) return 6;
+    if (!strcmp(ct, "alarm-panel")) return 4;
     return 3;
 }
 
@@ -588,8 +589,9 @@ static void parse_card_body(const cJSON *card, int idx, layout_page_t *pg, ha_la
         bool media = ct && !strcmp(ct, "media-control");
         bool light = ct && !strcmp(ct, "light");
         bool todo = ct && !strcmp(ct, "todo-list");   /* issue #55 */
+        bool alarm = ct && !strcmp(ct, "alarm-panel");   /* issue #53 */
         bool graph = is_graph(card), tile = is_tile(card), button = is_button(card), picture = is_picture(card);
-        if (!clock && !graph && !tile && !button && !picture && !weather && !gauge && !thermo && !media && !light && !todo) {
+        if (!clock && !graph && !tile && !button && !picture && !weather && !gauge && !thermo && !media && !light && !todo && !alarm) {
             LOGW("section %d: card '%s' not supported, skipped", idx, ct ? ct : "?");
             return;
         }
@@ -603,7 +605,7 @@ static void parse_card_body(const cJSON *card, int idx, layout_page_t *pg, ha_la
             return;
         }
         layout_item_t *it = &pg->items[pg->count++];
-        it->kind = clock ? LAYOUT_CLOCK : graph ? LAYOUT_GRAPH : button ? LAYOUT_BUTTONS : picture ? LAYOUT_PICTURE : weather ? LAYOUT_WEATHER : gauge ? LAYOUT_GAUGE : thermo ? LAYOUT_THERMOSTAT : media ? LAYOUT_MEDIA : light ? LAYOUT_LIGHT : todo ? LAYOUT_TODO : LAYOUT_VALUES;
+        it->kind = clock ? LAYOUT_CLOCK : graph ? LAYOUT_GRAPH : button ? LAYOUT_BUTTONS : picture ? LAYOUT_PICTURE : weather ? LAYOUT_WEATHER : gauge ? LAYOUT_GAUGE : thermo ? LAYOUT_THERMOSTAT : media ? LAYOUT_MEDIA : light ? LAYOUT_LIGHT : todo ? LAYOUT_TODO : alarm ? LAYOUT_ALARM : LAYOUT_VALUES;
         if (pg->count == 1) pg->kind = it->kind;
         if (clock) {
             const char *tf = str(card, "time_format"), *sz = str(card, "clock_size"), *tz = str(card, "time_zone");
@@ -616,6 +618,18 @@ static void parse_card_body(const cJSON *card, int idx, layout_page_t *pg, ha_la
             return;
         }
         set_item(it, card);
+        if (alarm) {
+            static const struct { const char *name; uint8_t bit; } ST[] = {
+                { "arm_home", LAYOUT_ALARM_HOME }, { "arm_away", LAYOUT_ALARM_AWAY }, { "arm_night", LAYOUT_ALARM_NIGHT },
+                { "arm_vacation", LAYOUT_ALARM_VACATION }, { "arm_custom_bypass", LAYOUT_ALARM_BYPASS } };
+            const cJSON *sts = cJSON_GetObjectItemCaseSensitive(card, "states");
+            if (cJSON_IsArray(sts)) {
+                const cJSON *e;
+                cJSON_ArrayForEach(e, sts)
+                    for (size_t k = 0; k < sizeof(ST) / sizeof(ST[0]); k++)
+                        if (cJSON_IsString(e) && !strcmp(e->valuestring, ST[k].name)) it->flags |= ST[k].bit;
+            } else it->flags = LAYOUT_ALARM_HOME | LAYOUT_ALARM_AWAY;
+        }
         if (weather) {
             if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(card, "show_forecast"))) it->flags |= LAYOUT_WX_FORECAST;
             const char *ft = str(card, "forecast_type");
@@ -830,7 +844,7 @@ bool layout_sanitize(ha_layout_t *l)
         if (!ok || sum != pg->count) { ok = false; break; }
 #endif
         for (int i = 0; i < pg->count; i++)
-            if (pg->items[i].kind > (LAYOUT_GRID ? LAYOUT_HEADING : LAYOUT_TODO)) pg->items[i].kind = LAYOUT_VALUES;
+            if (pg->items[i].kind > LAYOUT_ALARM || (!LAYOUT_GRID && pg->items[i].kind == LAYOUT_HEADING)) pg->items[i].kind = LAYOUT_VALUES;
         pg->kind = pg->items[0].kind;   /* kind of the first card */
         pg->title[sizeof(pg->title) - 1] = 0;
         for (int i = 0; i < pg->count; i++) {
@@ -845,6 +859,7 @@ bool layout_sanitize(ha_layout_t *l)
                                 : pg->items[i].kind == LAYOUT_GLANCE ? LAYOUT_GLANCE_FLAGS
                                 : pg->items[i].kind == LAYOUT_WEATHER ? LAYOUT_WX_FLAGS
                                 : pg->items[i].kind == LAYOUT_CALENDAR ? LAYOUT_CAL_FLAGS
+                                : pg->items[i].kind == LAYOUT_ALARM ? LAYOUT_ALARM_FLAGS
                                 : pg->items[i].kind == LAYOUT_GRAPH ? LAYOUT_GRAPH_FLAGS : 0;
             if (pg->items[i].kind == LAYOUT_GAUGE) {   /* a usable range */
                 if (!isfinite(pg->items[i].min)) pg->items[i].min = 0;

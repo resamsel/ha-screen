@@ -167,6 +167,17 @@ void ha_client_set_light_cb(ha_light_cb_t cb);  /* call before ha_client_start *
 /* pct 1-100: light.turn_on at that brightness; 0: turn off; -1: toggle */
 void ha_client_light(int page, int row, int pct);
 
+/* alarm-panel card (issue #53): state (disarmed, armed_home, arming, pending, triggered, ...),
+ * code = code_format (0 none, 1 number, 2 text), arm_code = a code is also needed to arm */
+typedef void (*ha_alarm_cb_t)(int page, int row, const char *state, int code, bool arm_code, const char *name);
+void ha_client_set_alarm_cb(ha_alarm_cb_t cb);  /* call before ha_client_start */
+typedef enum { HA_ALARM_DISARM, HA_ALARM_HOME, HA_ALARM_AWAY, HA_ALARM_NIGHT, HA_ALARM_VACATION, HA_ALARM_BYPASS } ha_alarm_cmd_t;
+/* Sends the command with the PIN (NULL or "" = none). The code is copied, never stored or
+ * logged. The result comes back as the result callback (HA refuses a wrong code). */
+void ha_client_alarm(int page, int row, ha_alarm_cmd_t cmd, const char *code);
+typedef void (*ha_alarm_result_cb_t)(int page, int row, bool ok);
+void ha_client_set_alarm_result_cb(ha_alarm_result_cb_t cb);
+
 /* todo-list card (issue #55): the list's items, open ones first. Tap: ha_client_todo_set. */
 #define HA_TODO_MAX 12
 typedef struct { char uid[40]; char summary[48]; bool done; } ha_todo_item_t;

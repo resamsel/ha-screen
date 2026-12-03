@@ -61,6 +61,7 @@ static const char *TAG = "ha";
 #define MEDIA_BIT   BIT13 /* play/pause or next on a media card */
 #define LIGHT_BIT   BIT14 /* a light card was switched or dimmed */
 #define TODO_BIT    BIT22 /* a todo-list item was checked or unchecked */
+#define ALARM_BIT   BIT23 /* an alarm-panel command is queued */
 #define PAUSE_BIT   BIT15 /* close all HA connections until RESUME_BIT (OTA update) */
 #define PAUSED_BIT  BIT16 /* set by ha_task: paused, no TLS session open */
 #define RESUME_BIT  BIT17
@@ -68,7 +69,7 @@ static const char *TAG = "ha";
 #define AUTOROT_BIT BIT19 /* auto-rotate switched on the board */
 #define MOTION_BIT  BIT20 /* motion wake switched on the board */
 #define SAVER_BIT   BIT21 /* clock screensaver switched on the board */
-#define USER_BITS   (AUTOROT_BIT | MOTION_BIT | SAVER_BIT | TOGGLE_BIT | ORIENT_BIT | SETBRI_BIT | PRESS_BIT | TARGET_BIT | MEDIA_BIT | LIGHT_BIT | TODO_BIT | PRES_BIT | NIGHT_BIT | NAV_BIT | NOTIFY_BIT)
+#define USER_BITS   (AUTOROT_BIT | MOTION_BIT | SAVER_BIT | TOGGLE_BIT | ORIENT_BIT | SETBRI_BIT | PRESS_BIT | TARGET_BIT | MEDIA_BIT | LIGHT_BIT | TODO_BIT | ALARM_BIT | PRES_BIT | NIGHT_BIT | NAV_BIT | NOTIFY_BIT)
 
 static volatile float s_set_value;
 static volatile bool s_set_dark, s_set_landscape;   /* values for TOGGLE_BIT / ORIENT_BIT */
@@ -130,6 +131,12 @@ static volatile float s_tgt_value;
 static ha_media_cb_t s_media_cb;
 void ha_client_set_media_cb(ha_media_cb_t cb) { s_media_cb = cb; }
 static volatile int s_med_page = -1, s_med_row = -1, s_med_cmd;
+static ha_alarm_cb_t s_alarm_cb;
+void ha_client_set_alarm_cb(ha_alarm_cb_t cb) { s_alarm_cb = cb; }
+static ha_alarm_result_cb_t s_alarm_res_cb;
+void ha_client_set_alarm_result_cb(ha_alarm_result_cb_t cb) { s_alarm_res_cb = cb; }
+static portMUX_TYPE s_alarm_lock = portMUX_INITIALIZER_UNLOCKED;
+static struct { int8_t page, row; uint8_t cmd; char code[12]; } s_alarm_q;   /* the PIN lives only here, until sent */
 static ha_light_cb_t s_light_cb;
 void ha_client_set_light_cb(ha_light_cb_t cb) { s_light_cb = cb; }
 static ha_todo_cb_t s_todo_cb;
@@ -829,7 +836,7 @@ static bool json_num(const char *json, const char *key, float *out)
 
 /* ---- Card data cache: the last data sent for every card, saved to flash (cache_store) and
  * replayed through the same callbacks at boot, so the board shows it before HA answers ---- */
-enum { REC_VALUE, REC_GLATEST, REC_GPOINTS, REC_BUTTON, REC_WEATHER, REC_ICON, REC_FORECAST, REC_CALENDAR, REC_CLIMATE, REC_MEDIA, REC_LIGHT, REC_TYPES };
+enum { REC_VALUE, REC_GLATEST, REC_GPOINTS, REC_BUTTON, REC_WEATHER, REC_ICON, REC_FORECAST, REC_CALENDAR, REC_CLIMATE, REC_MEDIA, REC_LIGHT, REC_ALARM, REC_TYPES };
 static BSP_BIG_BSS uint8_t *s_rec[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][REC_TYPES];
 static BSP_BIG_BSS uint16_t s_rec_len[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][REC_TYPES];
 /* During a switch (issue #83): the old view's records, so a rotation or theme rebuild of the
@@ -989,6 +996,18 @@ static void emit_light(int pg, int row, const char *st, int pct, const char *nam
     if (s_light_cb) s_light_cb(pg, row, st, pct, name);
 }
 
+/* record: u8 code, u8 arm_code, state, name (never a PIN) */
+static void emit_alarm(int pg, int row, const char *st, int code, bool arm_code, const char *name)
+{
+    uint8_t b[64];
+    b[0] = (uint8_t)code;
+    b[1] = arm_code;
+    const char *a[] = { st, name };
+    rec_put(REC_ALARM, pg, row, b, 2 + pack_strs(b + 2, sizeof(b) - 2, a, 2));
+    if (s_hold && !replaying_old()) return;
+    if (s_alarm_cb) s_alarm_cb(pg, row, st, code, arm_code, name);
+}
+
 /* record: u8 hourly, u8 n, n x ha_forecast_t */
 static void emit_forecast(int pg, int row, const ha_forecast_t *f, int n, bool hourly)
 {
@@ -1129,6 +1148,13 @@ static void rec_emit(int t, int pg, int row, const uint8_t *d, const uint8_t *de
         emit_light(pg, row, st, (int8_t)d[0], unpack_str(&q, de));
         break;
     }
+    case REC_ALARM: {
+        if (l < 2) break;
+        const uint8_t *q = d + 2;
+        const char *st = unpack_str(&q, de);
+        emit_alarm(pg, row, st, d[0], d[1], unpack_str(&q, de));
+        break;
+    }
     case REC_ICON: {
         const char *ic = unpack_str(&d, de);
         snprintf(s_icon_last[pg][row], sizeof(s_icon_last[pg][row]), "%s", ic);
@@ -1189,6 +1215,8 @@ static void fetch_light(int pg, int row);
 static void fetch_todo(int pg, int row);
 static dash_ws_t *s_lws;          /* the live websocket, NULL when closed */
 static void parse_light(int pg, int row, const char *json);
+static void parse_alarm(int pg, int row, const char *json);
+static void fetch_alarm(int pg, int row);
 static void parse_media(int pg, int row, const char *json);
 static void parse_climate(int pg, int row, const char *json);
 static void fetch_button(int pg, int row);
@@ -1197,7 +1225,7 @@ static void fetch_button(int pg, int row);
  * stop so it reaches HA at once; they are picked up again on the next poll */
 static bool user_waiting(void)
 {
-    return xEventGroupGetBits(s_events) & (TOGGLE_BIT | ORIENT_BIT | SETBRI_BIT | PRESS_BIT | TARGET_BIT | MEDIA_BIT | LIGHT_BIT | TODO_BIT | PRES_BIT | NIGHT_BIT | AUTOROT_BIT | MOTION_BIT | SAVER_BIT);
+    return xEventGroupGetBits(s_events) & (TOGGLE_BIT | ORIENT_BIT | SETBRI_BIT | PRESS_BIT | TARGET_BIT | MEDIA_BIT | LIGHT_BIT | TODO_BIT | ALARM_BIT | PRES_BIT | NIGHT_BIT | AUTOROT_BIT | MOTION_BIT | SAVER_BIT);
 }
 
 static void parse_brightness(const char *json)
@@ -1447,6 +1475,7 @@ static bool fetch_state(void)
             if (it->kind == LAYOUT_MEDIA) { fetch_media(pg, i); continue; }
             if (it->kind == LAYOUT_LIGHT) { fetch_light(pg, i); continue; }
             if (it->kind == LAYOUT_TODO) { fetch_todo(pg, i); continue; }
+            if (it->kind == LAYOUT_ALARM) { fetch_alarm(pg, i); continue; }
             if (it->kind != LAYOUT_VALUES && it->kind != LAYOUT_GAUGE && it->kind != LAYOUT_GLANCE &&
                 it->kind != LAYOUT_ENTITIES) continue;   /* graphs: fetch_graph; clocks: no data */
             char text[24], unit[8], name[32];
@@ -1775,6 +1804,11 @@ static bool entity_usable(const char *entity, layout_kind_t kind, void *ctx)
         ESP_LOGW(TAG, "layout: %s is not a light, skipped", entity);
         return false;
     }
+    if (kind == LAYOUT_ALARM) {
+        if (is_domain(entity, "alarm_control_panel")) return true;
+        ESP_LOGW(TAG, "layout: %s is not an alarm panel, skipped", entity);
+        return false;
+    }
     if (kind == LAYOUT_MEDIA) {
         if (is_domain(entity, "media_player")) return true;
         ESP_LOGW(TAG, "layout: %s is not a media player, skipped", entity);
@@ -1910,6 +1944,28 @@ static void parse_light(int pg, int row, const char *json)
     if (json_num(json, "\"brightness\":", &bri) && bri >= 0) pct = (int)(bri * 100 / 255 + 0.5f);
     if (pct > 100) pct = 100;
     emit_light(pg, row, st, pct, name);
+}
+
+/* Alarm-panel card: the state and whether a code (number / text) is needed */
+static void parse_alarm(int pg, int row, const char *json)
+{
+    const layout_item_t *it = &s_layout.pages[pg].items[row];
+    char st[24] = "", fmt[12] = "", name[32];
+    snprintf(name, sizeof(name), "%.31s", it->name[0] ? it->name : it->entity);
+    if (!it->name[0] && json_str(json, "\"friendly_name\":\"", name, sizeof(name))) utf8_trim(name);
+    json_str(json, "\"state\":\"", st, sizeof(st));
+    int code = 0;                         /* "code_format":null = no code */
+    if (json_str(json, "\"code_format\":\"", fmt, sizeof(fmt))) code = !strcmp(fmt, "number") ? 1 : 2;
+    emit_alarm(pg, row, st, code, strstr(json, "\"code_arm_required\":true") != NULL, name);
+}
+
+static void fetch_alarm(int pg, int row)
+{
+    resp_t *r = &s_rbuf;   /* shared: all callers run on the HA task, one at a time */
+    char path[96];
+    snprintf(path, sizeof(path), "/api/states/%s", s_layout.pages[pg].items[row].entity);
+    if (ha_request(HTTP_METHOD_GET, path, NULL, r) != 200) return;   /* keep the last data */
+    parse_alarm(pg, row, r->buf);
 }
 
 static void fetch_light(int pg, int row)
@@ -2775,7 +2831,7 @@ static void live_stop(void)
 static bool live_kind(layout_kind_t k)
 {
     return k == LAYOUT_VALUES || k == LAYOUT_GAUGE || k == LAYOUT_GLANCE || k == LAYOUT_ENTITIES || k == LAYOUT_GRAPH ||
-           k == LAYOUT_BUTTONS || k == LAYOUT_WEATHER || k == LAYOUT_THERMOSTAT || k == LAYOUT_MEDIA || k == LAYOUT_LIGHT || k == LAYOUT_TODO;
+           k == LAYOUT_BUTTONS || k == LAYOUT_WEATHER || k == LAYOUT_THERMOSTAT || k == LAYOUT_MEDIA || k == LAYOUT_LIGHT || k == LAYOUT_TODO || k == LAYOUT_ALARM;
 }
 
 static bool live_start(void)
@@ -2907,6 +2963,7 @@ static void live_dispatch(const char *id, const char *json)
             case LAYOUT_THERMOSTAT: parse_climate(pg, i, json); break;
             case LAYOUT_MEDIA: parse_media(pg, i, json); break;
             case LAYOUT_LIGHT: parse_light(pg, i, json); break;
+            case LAYOUT_ALARM: parse_alarm(pg, i, json); break;
             case LAYOUT_TODO: fetch_todo(pg, i); break;   /* state = open items: read the list */
             case LAYOUT_GRAPH:
                 parse_entity(pg, i, json, text, unit, name);
@@ -3117,6 +3174,32 @@ static bool do_user(EventBits_t b)
         for (int g = 0; g < LAYOUT_MAX_PAGES * LAYOUT_MAX_ROWS; g++)   /* as HA has them now (also undoes a failed tap) */
             if (reread >> g & 1) fetch_todo(g / LAYOUT_MAX_ROWS, g % LAYOUT_MAX_ROWS);
     }
+    if (b & ALARM_BIT) {
+        int pg, row, cmd;
+        char code[sizeof(s_alarm_q.code)];
+        taskENTER_CRITICAL(&s_alarm_lock);
+        pg = s_alarm_q.page; row = s_alarm_q.row; cmd = s_alarm_q.cmd;
+        memcpy(code, s_alarm_q.code, sizeof(code));
+        memset(s_alarm_q.code, 0, sizeof(s_alarm_q.code));
+        s_alarm_q.page = -1;
+        taskEXIT_CRITICAL(&s_alarm_lock);
+        if (pg >= 0 && pg < s_layout.count && row >= 0 && row < s_layout.pages[pg].count &&
+            s_layout.pages[pg].items[row].kind == LAYOUT_ALARM) {
+            static const char *const SVC[] = { "disarm", "arm_home", "arm_away", "arm_night", "arm_vacation", "arm_custom_bypass" };
+            char path[72], ab[128];
+            snprintf(path, sizeof(path), "/api/services/alarm_control_panel/alarm_%s", SVC[cmd < 6 ? cmd : 0]);
+            snprintf(ab, sizeof(ab), "{\"entity_id\":\"%s\"%s%s%s}", s_layout.pages[pg].items[row].entity,
+                     code[0] ? ",\"code\":\"" : "", code, code[0] ? "\"" : "");   /* digits only: no escaping */
+            ESP_LOGI(TAG, "%s -> alarm_%s", s_layout.pages[pg].items[row].entity, SVC[cmd < 6 ? cmd : 0]);   /* never the code */
+            int st = ha_service(path, ab);
+            memset(ab, 0, sizeof(ab));
+            memset(code, 0, sizeof(code));
+            ok &= st >= 200 && st < 300;
+            if (s_alarm_res_cb) s_alarm_res_cb(pg, row, st >= 200 && st < 300);
+            vTaskDelay(pdMS_TO_TICKS(300));   /* let HA change state before it is re-read */
+            fetch_alarm(pg, row);
+        }
+    }
     if (b & MEDIA_BIT) {
         int pg = s_med_page, row = s_med_row;
         if (pg >= 0 && pg < s_layout.count && row >= 0 && row < s_layout.pages[pg].count &&
@@ -3237,7 +3320,7 @@ static void ha_task(void *arg)
         }
         round_at = xTaskGetTickCount();
         if (s_busy_cb && !quiet) s_busy_cb(true);
-        bool user = b & (TOGGLE_BIT | ORIENT_BIT | SETBRI_BIT | PRESS_BIT | TARGET_BIT | MEDIA_BIT | LIGHT_BIT | TODO_BIT | PRES_BIT | NIGHT_BIT | AUTOROT_BIT | MOTION_BIT | SAVER_BIT);
+        bool user = b & (TOGGLE_BIT | ORIENT_BIT | SETBRI_BIT | PRESS_BIT | TARGET_BIT | MEDIA_BIT | LIGHT_BIT | TODO_BIT | ALARM_BIT | PRES_BIT | NIGHT_BIT | AUTOROT_BIT | MOTION_BIT | SAVER_BIT);
         bool refresh = b & REFRESH_BIT;   /* the refresh button also re-reads the dashboard */
         /* not while a tap waits: the dashboard check can take seconds */
         if (refresh && s_hold_next) { s_hold_next = false; s_hold = true; }
@@ -3391,6 +3474,20 @@ void ha_client_light(int page, int row, int pct)
     s_lt_row = row;
     s_lt_pct = pct;
     if (s_events) xEventGroupSetBits(s_events, LIGHT_BIT);
+}
+
+void ha_client_alarm(int page, int row, ha_alarm_cmd_t cmd, const char *code)
+{
+    taskENTER_CRITICAL(&s_alarm_lock);
+    s_alarm_q.page = (int8_t)page;
+    s_alarm_q.row = (int8_t)row;
+    s_alarm_q.cmd = (uint8_t)cmd;
+    memset(s_alarm_q.code, 0, sizeof(s_alarm_q.code));
+    int n = 0;                            /* the keypad sends digits; anything else would need JSON escaping */
+    for (; code && *code && n < (int)sizeof(s_alarm_q.code) - 1; code++)
+        if (*code >= '0' && *code <= '9') s_alarm_q.code[n++] = *code;
+    taskEXIT_CRITICAL(&s_alarm_lock);
+    if (s_events) xEventGroupSetBits(s_events, ALARM_BIT);
 }
 
 void ha_client_media(int page, int row, ha_media_cmd_t cmd)
