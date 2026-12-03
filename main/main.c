@@ -638,7 +638,7 @@ static uint8_t s_icon_sz[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];
 static BSP_BIG_BSS char s_icon_name[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS][48];   /* kept across UI rebuilds */
 #define ICON_GAP 6
 #define ABOVE_PAD 16   /* room around a value with the big icon above it: icon-value and value-name */
-#define GRAPH_ICON 32   /* px, the icon at a graph card's top right */
+#define GRAPH_ICON 32   /* px, the icon at a graph card's top right (more in big blocks, graph_icon_sz) */
 /* the card has room set aside for an icon (unless show_icon: false) */
 static bool icon_slot(int pg, int i)
 {
@@ -792,6 +792,12 @@ static void blocks_compute(void)
 #define TEXT_PAD 12  /* text inside a card stays this far from its edges (issue #84); charts and icons don't */
 #define GRAPH_X TEXT_PAD   /* left margin of a graph's name and value inside its block */
 #define GRAPH_Y 6          /* top margin of a graph's name */
+static int graph_icon_sz(int gi)
+{
+    lv_area_t b;
+    graph_block(gi, &b);
+    return grid_graph_icon(lv_area_get_width(&b), lv_area_get_height(&b));
+}
 /* Tiles: left of the value (portrait) or above it (landscape columns); graphs: top right */
 static void icon_place(int pg, int i)
 {
@@ -803,7 +809,7 @@ static void icon_place(int pg, int i)
     if (KIND(pg, i) == LAYOUT_GRAPH) {
         lv_area_t b;
         graph_block(GI(pg, i), &b);
-        lv_obj_set_pos(o, b.x2 + 1 - 10 + 2 - GRAPH_ICON, b.y1 + 2);   /* icon: where it was */
+        lv_obj_set_pos(o, b.x2 + 1 - 10 + 2 - graph_icon_sz(GI(pg, i)), b.y1 + 2);   /* icon: where it was */
         return;
     }
     lv_coord_t cx, y;
@@ -874,7 +880,7 @@ static lv_coord_t name_max_w(int pg, int i)
     graph_block(GI(pg, i), &b);
     lv_coord_t w = lv_area_get_width(&b) - (KIND(pg, i) == LAYOUT_GRAPH ? 2 * GRAPH_X : 8);
     /* room for the icon: right of a graph's name, left of a portrait tile's centred value */
-    if (KIND(pg, i) == LAYOUT_GRAPH && icon_slot(pg, i)) w -= GRAPH_ICON + ICON_GAP - 2;
+    if (KIND(pg, i) == LAYOUT_GRAPH && icon_slot(pg, i)) w -= graph_icon_sz(GI(pg, i)) + ICON_GAP - 2;
     w -= 2 * ICON_SHIFT(pg, i);
     return w;
 }
@@ -3277,7 +3283,7 @@ static void create_graph(lv_obj_t *page)
     snprintf(s_full[GPG(s_gi)][GROW(s_gi)], 32, "%.31s", it->name[0] ? it->name : it->entity);
     (void)ny;
     if (icon_slot(GPG(s_gi), GROW(s_gi))) {
-        icon_create(page, GPG(s_gi), GROW(s_gi), icon_color(), GRAPH_ICON);
+        icon_create(page, GPG(s_gi), GROW(s_gi), icon_color(), graph_icon_sz(s_gi));
         icon_place(GPG(s_gi), GROW(s_gi));
     }
 
