@@ -55,6 +55,14 @@ int grid_graph_icon(int block_w, int block_h)
     return block_w >= 200 && block_h >= 140 ? 48 : 32;
 }
 
+int grid_button_icon(int inner, int h, int text_h)
+{
+    static const int sz[] = { 96, 72, 48 };
+    for (int k = 0; k < 3; k++)
+        if (h - 12 >= text_h + 4 + sz[k] && inner >= sz[k]) return sz[k];
+    return h - 8 >= text_h + 2 + 24 ? 24 : 0;
+}
+
 int grid_corner_dx(int r, int dy)
 {
     if (r <= 0 || dy >= r) return 0;
