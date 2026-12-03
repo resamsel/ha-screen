@@ -469,6 +469,7 @@ void app_main(void)
 #include "tz.h"
 #include "icons.h"
 #include "esp_log.h"
+#include "grid_page.h"   /* sizing rules (also used on the stacked, non-grid layout) */
 
 
 /* Screen size in the current orientation (portrait 172x320, landscape 320x172) */
@@ -2236,9 +2237,10 @@ static void create_glance(lv_obj_t *page, int pg, int i)
     if (icon_slot(pg, i)) {
         /* every cell of the card gets the same icon and text size: the smallest any cell allows
          * (cells differ by a pixel or two, and the last row by its height) */
-        const layout_page_t *p = &s_layout.pages[pg];
         bool big;
         ih = glance_pick(pg, i, &big);
+#if LAYOUT_GRID
+        const layout_page_t *p = &s_layout.pages[pg];
         for (int k = 0; k < p->ncards; k++) {
             const layout_card_t *c = &p->cards[k];
             if (i < c->first || i >= c->first + c->n) continue;
@@ -2249,6 +2251,7 @@ static void create_glance(lv_obj_t *page, int pg, int i)
             }
             break;
         }
+#endif
         if (big) { nf = &lv_font_latin_16; sf = &lv_font_latin_28; }
     }
     text = (name ? nf->line_height + 2 : 0) + (state ? sf->line_height : 0);
