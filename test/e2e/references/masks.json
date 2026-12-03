@@ -1,0 +1,4 @@
+{
+  "_comment": "Regions ignored when comparing a screenshot with its reference (live values, clock, status line): reference name (see test_screenshots.py) -> [[x1, y1, x2, y2], ...]. \"*\" applies to every screenshot. Fill in after a first run shows what changes by itself.",
+  "*": []
+}

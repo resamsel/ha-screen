@@ -8,6 +8,8 @@ from device import Device
 def pytest_addoption(parser):
     parser.addoption("--port", default=os.environ.get("HA_SCREEN_PORT", "/dev/cu.usbmodem14401"),
                      help="the board's USB serial port")
+    parser.addoption("--update-references", action="store_true",
+                     help="write the screenshot tests' reference images (test/e2e/references) instead of comparing")
 
 
 @pytest.fixture(scope="session")
