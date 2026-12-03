@@ -23,6 +23,8 @@ int grid_icon_above(int block_w, int block_h, int step);
 /* Glance cell (w x h px) holding text_h px of text: the icon size it gets (even): 96, 72 or 48
  * when the cell has room, 24 when only the small one fits, else 0 (issue #96) */
 int grid_glance_icon(int w, int h, int text_h);
+/* Icon at a graph card's top right: 48 px in a block of at least 200 x 140, else 32 (issue #96) */
+int grid_graph_icon(int block_w, int block_h);
 /* Rounded screen corners: how far the corner arc (radius r) reaches in from the side edge at
  * dy px from the top or bottom edge (0 once dy >= r) */
 int grid_corner_dx(int r, int dy);

@@ -50,6 +50,11 @@ int grid_glance_icon(int w, int h, int text_h)
     return h - 8 >= text_h + 2 + 24 ? 24 : 0;
 }
 
+int grid_graph_icon(int block_w, int block_h)
+{
+    return block_w >= 200 && block_h >= 140 ? 48 : 32;
+}
+
 int grid_corner_dx(int r, int dy)
 {
     if (r <= 0 || dy >= r) return 0;
