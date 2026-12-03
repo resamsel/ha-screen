@@ -49,7 +49,7 @@ once the board first reaches HA). The board re-reads it every minute and rebuild
 - icons on tiles, sensor graphs and buttons, as in HA: the card's `icon`, else the entity's,
   else HA's icon for its integration, device class or domain (`show_icon: false` hides it).
   All Material Design Icons are built in (`tools/make_icons.py` -> `main/mdi_icons.bin`)
-- up to 8 pages (AMOLED 1.8: 4); anything else (other cards, missing or non-numeric entities) is skipped
+- up to 12 pages (AMOLED 1.8: 4); anything else (other cards, missing or non-numeric entities) is skipped
 
 ### ThingPulse and AMOLED 1.8: HA's card grid
 
