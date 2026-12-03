@@ -2212,18 +2212,30 @@ static layout_mask_t cond_seed(const ha_layout_t *l)
 }
 
 static void use_layout(const ha_layout_t *l);
-static BSP_BIG_BSS ha_layout_t s_scratch;
+/* A scratch layout (14-17 KB) is only needed while a layout is parsed, loaded or filtered, so
+ * it is taken from the heap then and freed again instead of living in RAM all the time. */
+static ha_layout_t *scratch_alloc(void)
+{
+    ha_layout_t *p = calloc(1, sizeof(*p));
+    if (!p) ESP_LOGW(TAG, "no memory for a layout (%u bytes, largest free %u)", (unsigned)sizeof(*p),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    return p;
+}
 
 /* The cached whole layout with the cards and pages whose conditions hold now */
 static void cond_apply(void)
 {
     s_cond_dirty = false;
-    if (!layout_store_load(&s_scratch)) return;
+    ha_layout_t *sc = scratch_alloc();
+    if (!sc) { s_cond_dirty = true; return; }   /* try again next round */
+    if (!layout_store_load(sc)) { free(sc); return; }
     cond_save();
-    layout_visible(&s_scratch, s_cond_true);
-    if (layout_hash(&s_scratch) == s_layout_hash) return;
-    ESP_LOGI(TAG, "conditions changed: %d pages shown", s_scratch.count);
-    use_layout(&s_scratch);
+    layout_visible(sc, s_cond_true);
+    if (layout_hash(sc) != s_layout_hash) {
+        ESP_LOGI(TAG, "conditions changed: %d pages shown", sc->count);
+        use_layout(sc);
+    }
+    free(sc);
 }
 
 static void use_layout(const ha_layout_t *l)
@@ -2327,7 +2339,8 @@ static void dash_list(const char *list, void *arg)
 
 static void refresh_layout(bool force)
 {
-    ha_layout_t *lp = &s_scratch;
+    ha_layout_t *lp = NULL;               /* scratch layout, taken once the dashboard JSON has arrived
+                                           * (the TLS session is gone by then) and freed on every exit */
 #define l (*lp)
     static uint32_t raw_hash;             /* parsed but unfiltered: skip the entity checks when unchanged */
     if (s_http) {                         /* two TLS sessions at once don't fit in RAM */
@@ -2343,6 +2356,8 @@ static void refresh_layout(bool force)
     taskEXIT_CRITICAL(&s_view_lock);
     char *json = dash_fetch_config(dash, s_hold ? NULL : dash_list, dash);   /* a switch: the UI has the list */
     if (!json) return;
+    lp = scratch_alloc();
+    if (!lp) { free(json); return; }
     int n = layout_parse_views(json, want, &l, views, LAYOUT_MAX_VIEWS, &nv, chosen);
     free(json);
     if (s_views_cb) {
@@ -2350,13 +2365,13 @@ static void refresh_layout(bool force)
         for (int i = 0; i < nv; i++) if (!strcmp(views[i].path, chosen)) cur = i;
         s_views_cb(views, nv, cur);
     }
-    if (!force && n && layout_hash(&l) == raw_hash && s_layout.count) return;
+    if (!force && n && layout_hash(&l) == raw_hash && s_layout.count) goto out;
     uint32_t h = layout_hash(&l);
     if (n) n = layout_filter(&l, entity_usable, NULL);
     if (n) resolve_names(&l);
     if (n) raw_hash = h;
     s_err[0] = 0;                         /* validation errors are not shown */
-    if (!n) { ESP_LOGW(TAG, "dashboard has no usable pages, keeping the current layout"); return; }
+    if (!n) { ESP_LOGW(TAG, "dashboard has no usable pages, keeping the current layout"); goto out; }
     if (s_hold) s_held_theme = true;      /* with the layout, on release: a theme rebuild now would empty the old view */
     else fetch_theme(l.theme);            /* the view's theme: as often as the dashboard is read anew */
     uint32_t full = layout_hash(&l);
@@ -2368,9 +2383,12 @@ static void refresh_layout(bool force)
     s_cond_dirty = false;
     cond_save();
     n = layout_visible(&l, s_cond_true);
-    if (layout_hash(&l) == s_layout_hash) return;
-    ESP_LOGI(TAG, "new layout: %d pages shown", n);
-    use_layout(&l);
+    if (layout_hash(&l) != s_layout_hash) {
+        ESP_LOGI(TAG, "new layout: %d pages shown", n);
+        use_layout(&l);
+    }
+out:
+    free(lp);
 #undef l
 }
 
@@ -3157,13 +3175,15 @@ static void ha_task(void *arg)
     board_report();                       /* the cached name, or the setup screen */
 
     {   /* start with the cached layout, if any */
-        if (layout_store_load(&s_scratch)) {
-            s_full_hash = layout_hash(&s_scratch);
+        ha_layout_t *sc = scratch_alloc();
+        if (sc && layout_store_load(sc)) {
+            s_full_hash = layout_hash(sc);
             s_cond_true = cond_load();       /* as last seen, until HA answers */
-            layout_visible(&s_scratch, s_cond_true);
-            use_layout(&s_scratch);
+            layout_visible(sc, s_cond_true);
+            use_layout(sc);
             cache_replay();               /* the last data, until HA answers */
         }
+        free(sc);
     }
     TickType_t layout_at = 0, pic_at = 0, round_at = 0;
     bool layout_read = false;

@@ -31,21 +31,21 @@ at 4 pages; the LCD-1.47 and AMOLED keep every large buffer in internal RAM.
 
 ## Internal SRAM: always resident (static)
 
-Measured from the linked ELFs (`xtensa-esp32-elf-size -A build*/lvgl_example.elf`, the
+Measured from the linked ELFs (C6 boards after the Wi-Fi-in-flash and heap-scratch-layout changes: IRAM -34 KB, `.bss` -14/-17 KB) (`xtensa-esp32-elf-size -A build*/lvgl_example.elf`, the
 builds present in this checkout). Sizes in bytes.
 
 | Section | LCD-1.47 | AMOLED 1.8 | ThingPulse (ESP32) |
 |---|---|---|---|
-| IRAM code (`.iram0.text`, Wi-Fi/FreeRTOS hot paths) | 116,844 | 116,232 | 110,159 (+1,027 vectors) |
+| IRAM code (`.iram0.text`) | 82,894 | 82,282 | 110,159 (+1,027 vectors) |
 | `.data` (initialised globals) | 16,085 | 15,877 | 18,504 |
-| `.bss` (zeroed globals) in internal RAM | 134,576 | 156,952 | 90,400 |
-| **Static internal total** | **~261 KB** | **~282 KB** | **~106 KB DRAM + ~110 KB IRAM** |
+| `.bss` (zeroed globals) in internal RAM | 120,536 | 139,752 | 90,400 |
+| **Static internal total** | **~214 KB** | **~232 KB** | **~106 KB DRAM + ~110 KB IRAM** |
 | Internal RAM the linker gives the app | 452,112 (441.5 KB) | 452,112 | n/a (split IRAM/DRAM) |
-| **Left for the heap after boot** | **~180 KB** | **~159 KB** | ~250 KB (docs/development.md) |
+| **Left for the heap after boot** | **~227 KB** | **~209 KB** | ~250 KB (docs/development.md) |
 | Static `.bss` in PSRAM (`.ext_ram.bss`) | n/a | n/a | 235,856 (230 KB of 4 MB) |
 
-Of the `.bss`, the app's own statics are the big part: `ha_client.c` + `main.c` hold about 66 KB
-(LCD-1.47) and 78 KB (AMOLED), mostly the per-page/per-row tables sized by `LAYOUT_MAX_PAGES` x
+Of the `.bss`, the app's own statics are the big part: `ha_client.c` + `main.c` hold about 52 KB
+(LCD-1.47) and 61 KB (AMOLED), mostly the per-page/per-row tables sized by `LAYOUT_MAX_PAGES` x
 `LAYOUT_MAX_ROWS` (16 on the grid boards, 4 on the LCD-1.47). On the ThingPulse the same tables are
 `BSP_BIG_BSS` = PSRAM. The rest of the `.bss` is ESP-IDF (Wi-Fi, lwIP, FreeRTOS, LVGL globals).
 
@@ -90,7 +90,7 @@ comes up (`main/ha_client.c`) and the free-heap diagnostic posted to HA.
 
 ## What this means
 
-- **LCD-1.47 and AMOLED**: ~159-180 KB heap after boot, of which draw buffers, stacks and Wi-Fi
+- **LCD-1.47 and AMOLED**: ~209-227 KB heap after boot, of which draw buffers, stacks and Wi-Fi
   take the resident part and TLS peaks the rest. The tightest moments are an HA reconnect or an
   OTA while the dashboard is loaded; fragmentation (largest free block) matters more than the
   total.
