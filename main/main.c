@@ -2750,11 +2750,13 @@ typedef struct {
 } al_t;
 static al_t *s_al[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];   /* allocated per card, freed with it */
 
-static void al_free_cb(lv_event_t *e)
+static void al_free_cb(lv_event_t *e)   /* the card's own struct: a rebuilt card may already hold its slot */
 {
-    int idx = (int)(intptr_t)lv_event_get_user_data(e), pg = idx / LAYOUT_MAX_ROWS, i = idx % LAYOUT_MAX_ROWS;
-    free(s_al[pg][i]);
-    s_al[pg][i] = NULL;
+    al_t *a = lv_event_get_user_data(e);
+    for (int pg = 0; pg < LAYOUT_MAX_PAGES; pg++)
+        for (int i = 0; i < LAYOUT_MAX_ROWS; i++)
+            if (s_al[pg][i] == a) s_al[pg][i] = NULL;
+    free(a);
 }
 
 static void al_paint(int pg, int i)
@@ -2815,7 +2817,7 @@ static void create_alarm(lv_obj_t *page, int pg, int i)
     lv_coord_t y = blk.y1 + LV_MAX((h - total) / 2, 0), x = blk.x1 + TEXT_PAD, r = blk.x2 - TEXT_PAD;
     lv_coord_t tw = r - x;
     a->state = lv_label_create(page);
-    lv_obj_add_event_cb(a->state, al_free_cb, LV_EVENT_DELETE, (void *)(intptr_t)(pg * LAYOUT_MAX_ROWS + i));
+    lv_obj_add_event_cb(a->state, al_free_cb, LV_EVENT_DELETE, a);
     lv_obj_set_style_text_font(a->state, vf, 0);
     lv_label_set_long_mode(a->state, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(a->state, LV_TEXT_ALIGN_RIGHT, 0);
@@ -5575,7 +5577,6 @@ static void pad_key_cb(lv_event_t *e)
     if (!strcmp(t, "C")) {
         if (s_pad.len) s_pad.digits[--s_pad.len] = 0;
     } else if (!strcmp(t, "OK")) {
-        if (!s_pad.len) return;
         if (s_pad.pg >= PAGE_COUNT || s_pad.i >= ROWS(s_pad.pg) || KIND(s_pad.pg, s_pad.i) != LAYOUT_ALARM) { pad_close(); return; }
         s_pad.busy = true;
         lv_label_set_text(s_pad.title, "Sending...");
@@ -5632,6 +5633,7 @@ static void alarm_pad_open(int pg, int i, int cmd)
     static const char *MAP[] = { "1", "2", "3", "\n", "4", "5", "6", "\n", "7", "8", "9", "\n", "C", "0", "OK", "" };
     lv_obj_t *m = lv_btnmatrix_create(r);
     lv_btnmatrix_set_map(m, MAP);
+    lv_btnmatrix_set_btn_ctrl_all(m, LV_BTNMATRIX_CTRL_NO_REPEAT | LV_BTNMATRIX_CTRL_CLICK_TRIG);   /* one digit per tap */
     lv_obj_set_width(m, LV_PCT(100));
     lv_obj_set_flex_grow(m, 1);
     lv_obj_set_style_pad_all(m, 0, 0);

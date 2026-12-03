@@ -30,7 +30,7 @@ once the board first reaches HA). The board re-reads it every minute and rebuild
 - a `thermostat` card = the target temperature between − and + (sent 1 s after the last tap, within the entity's min/max and step), the action (heating, idle, ...) and the current temperature below
 - a `media-control` card = name, title and artist (the state when nothing plays), play/pause and next buttons
 - a `light` card = name and brightness, an on/off button and a brightness bar: a tap on the bar sets the brightness there (sent 0.6 s after the last tap)
-- an `alarm-panel` card = name and state, the arm buttons of its `states` (home and away by default) while disarmed, else a Disarm button; a numeric code is typed on a keypad (sent once, never stored; text codes aren't supported)
+- an `alarm-panel` card = name and state, the arm buttons of its `states` (home and away by default) while disarmed, else a Disarm button; a numeric code is typed on a keypad (sent once, never stored; text codes aren't supported; OK with no digits sends none, for a default code)
 - a `button` card = a tap toggles on/off entities, runs scripts, activates scenes and presses
   `button.*` / `input_button.*` entities
 - a `picture-entity` card = a picture fitted into its block, name along the bottom

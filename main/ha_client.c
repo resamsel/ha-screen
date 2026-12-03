@@ -2963,7 +2963,7 @@ static void live_dispatch(const char *id, const char *json)
             case LAYOUT_THERMOSTAT: parse_climate(pg, i, json); break;
             case LAYOUT_MEDIA: parse_media(pg, i, json); break;
             case LAYOUT_LIGHT: parse_light(pg, i, json); break;
-            case LAYOUT_ALARM: parse_alarm(pg, i, json); break;
+            case LAYOUT_ALARM: fetch_alarm(pg, i); break;   /* live JSON lacks code_format / code_arm_required */
             case LAYOUT_TODO: fetch_todo(pg, i); break;   /* state = open items: read the list */
             case LAYOUT_GRAPH:
                 parse_entity(pg, i, json, text, unit, name);
@@ -3006,6 +3006,7 @@ static int ha_service(const char *path, const char *body)
         if (req) {
             sprintf(req, "\"type\":\"call_service\",\"domain\":\"%s\",\"service\":\"%s\",\"service_data\":%s", dom, svc, body);
             char *res = dash_ws_call(s_lws, req);
+            memset(req, 0, strlen(req));   /* may hold an alarm code */
             free(req);
             int st = res && strstr(res, "\"success\":true") ? 200 : res ? 400 : -1;
             free(res);
@@ -3194,7 +3195,6 @@ static bool do_user(EventBits_t b)
             int st = ha_service(path, ab);
             memset(ab, 0, sizeof(ab));
             memset(code, 0, sizeof(code));
-            ok &= st >= 200 && st < 300;
             if (s_alarm_res_cb) s_alarm_res_cb(pg, row, st >= 200 && st < 300);
             vTaskDelay(pdMS_TO_TICKS(300));   /* let HA change state before it is re-read */
             fetch_alarm(pg, row);
