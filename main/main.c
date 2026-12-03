@@ -2211,7 +2211,7 @@ static int glance_pick(int pg, int i, bool *big)
     int ih = grid_glance_icon(w, h, text);
     *big = false;
     if (ih >= 72) {                       /* big cell: bigger text too, if the icon still fits then */
-        lv_coord_t bt = (name ? lv_font_latin_16.line_height + 2 : 0) + (state ? lv_font_latin_22.line_height : 0);
+        lv_coord_t bt = (name ? lv_font_latin_16.line_height + 2 : 0) + (state ? lv_font_latin_28.line_height : 0);
         int bi = grid_glance_icon(w, h, bt);
         if (bi >= 72) { ih = bi; *big = true; }
     }
@@ -2243,7 +2243,7 @@ static void create_glance(lv_obj_t *page, int pg, int i)
             }
             break;
         }
-        if (big) { nf = &lv_font_latin_16; sf = &lv_font_latin_22; }
+        if (big) { nf = &lv_font_latin_16; sf = &lv_font_latin_28; }
     }
     text = (name ? nf->line_height + 2 : 0) + (state ? sf->line_height : 0);
     lv_coord_t gap = ih ? 4 : 0, y = blk.y1 + (h - (ih + gap + text)) / 2;
