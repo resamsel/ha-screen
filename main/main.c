@@ -2296,12 +2296,13 @@ static void create_entity_row(lv_obj_t *page, int pg, int i)
     graph_block(GI(pg, i), &blk);
     int w = lv_area_get_width(&blk), h = lv_area_get_height(&blk);
     const layout_item_t *it = &s_layout.pages[pg].items[i];
-    const lv_font_t *f = &lv_font_latin_16;
+    int isz = grid_row_icon(h);           /* roomy rows: bigger icon and text */
+    const lv_font_t *f = isz == 72 ? &lv_font_latin_28 : isz == 48 ? &lv_font_latin_22 : &lv_font_latin_16;
     lv_coord_t x = blk.x1 + TEXT_PAD, cy = blk.y1 + h / 2;
     if (icon_slot(pg, i)) {
-        lv_obj_t *o = icon_create(page, pg, i, icon_color(), ICON_SIZE);
-        lv_obj_set_pos(o, x, cy - ICON_SIZE / 2);
-        x += ICON_SIZE + 8;
+        lv_obj_t *o = icon_create(page, pg, i, icon_color(), isz);
+        lv_obj_set_pos(o, x, cy - isz / 2);
+        x += isz + 8;
     }
     lv_coord_t sw = (w - TEXT_PAD) * 2 / 5;     /* state column, right-aligned */
     lv_obj_t *st = lv_label_create(page);

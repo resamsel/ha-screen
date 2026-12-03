@@ -103,6 +103,15 @@ static void button_icon(void)
     assert(grid_button_icon(40, 300, 34) == 24);
 }
 
+static void row_icon(void)
+{
+    assert(grid_row_icon(56) == 24);
+    assert(grid_row_icon(71) == 24);
+    assert(grid_row_icon(72) == 48);
+    assert(grid_row_icon(107) == 48);
+    assert(grid_row_icon(108) == 72);
+}
+
 static void numeric(void)
 {
     assert(grid_text_is_numeric("23.5") && grid_text_is_numeric("-1,2 %") && grid_text_is_numeric("12:30"));
@@ -154,6 +163,7 @@ int main(void)
     glance_icon();
     graph_icon();
     button_icon();
+    row_icon();
     numeric();
     fixture();
     puts("grid_page: ok");

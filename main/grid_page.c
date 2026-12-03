@@ -63,6 +63,11 @@ int grid_button_icon(int inner, int h, int text_h)
     return h - 8 >= text_h + 2 + 24 ? 24 : 0;
 }
 
+int grid_row_icon(int row_h)
+{
+    return row_h >= 108 ? 72 : row_h >= 72 ? 48 : 24;
+}
+
 int grid_corner_dx(int r, int dy)
 {
     if (r <= 0 || dy >= r) return 0;

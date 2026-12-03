@@ -28,6 +28,9 @@ int grid_graph_icon(int block_w, int block_h);
 /* Button icon above name and state (issue #96): 96, 72 or 48 px when the button (inner = usable
  * width, h = height, text_h = its text) has room, 24 when only that fits, else 0 */
 int grid_button_icon(int inner, int h, int text_h);
+/* Entities-card row of h px: icon size 24, 48 (rows from 72 px) or 72 (from 108 px); the row's
+ * text goes up with it: latin_16, 22, 28 (issue #96) */
+int grid_row_icon(int row_h);
 /* Rounded screen corners: how far the corner arc (radius r) reaches in from the side edge at
  * dy px from the top or bottom edge (0 once dy >= r) */
 int grid_corner_dx(int r, int dy);
