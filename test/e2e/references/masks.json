@@ -1,4 +1,36 @@
 {
   "_comment": "Regions ignored when comparing a screenshot with its reference (live values, clock, status line): reference name (see test_screenshots.py) -> [[x1, y1, x2, y2], ...]. \"*\" applies to every screenshot. Fill in after a first run shows what changes by itself.",
-  "*": []
+  "*": [],
+  "main-page0-368x448-dark": [
+    [
+      100,
+      35,
+      270,
+      105
+    ]
+  ],
+  "main-page0-448x368-dark": [
+    [
+      140,
+      55,
+      310,
+      125
+    ]
+  ],
+  "main-page0-368x448-light": [
+    [
+      100,
+      35,
+      270,
+      105
+    ]
+  ],
+  "main-page0-448x368-light": [
+    [
+      140,
+      55,
+      310,
+      125
+    ]
+  ]
 }
