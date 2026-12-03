@@ -405,6 +405,15 @@ static void test_entities(void)
     assert(parse_sections("[" SEC("{\"type\":\"todo-list\",\"entity\":\"todo.shopping_list\",\"title\":\"Shopping\"}") "]", &l) == 1);
     assert(l.pages[0].items[0].kind == LAYOUT_TODO && !strcmp(l.pages[0].items[0].name, "Shopping"));
     assert(layout_sanitize(&l) && l.pages[0].items[0].kind == LAYOUT_TODO);
+    /* alarm-panel (issue #53): HA's default states are home and away */
+    assert(parse_sections("[" SEC("{\"type\":\"alarm-panel\",\"entity\":\"alarm_control_panel.house\",\"name\":\"House\"}") "]", &l) == 1);
+    assert(l.pages[0].items[0].kind == LAYOUT_ALARM && !strcmp(l.pages[0].items[0].name, "House"));
+    assert(l.pages[0].items[0].flags == (LAYOUT_ALARM_HOME | LAYOUT_ALARM_AWAY));
+    assert(layout_sanitize(&l) && l.pages[0].items[0].kind == LAYOUT_ALARM && l.pages[0].items[0].flags == 0x03);
+    assert(parse_sections("[" SEC("{\"type\":\"alarm-panel\",\"entity\":\"alarm_control_panel.house\","
+                                 "\"states\":[\"arm_night\",\"arm_vacation\",\"bogus\"]}") "]", &l) == 1);
+    assert(l.pages[0].items[0].flags == (LAYOUT_ALARM_NIGHT | LAYOUT_ALARM_VACATION));
+    assert(layout_sanitize(&l) && l.pages[0].items[0].kind == LAYOUT_ALARM);
 }
 
 /* picture-glance: an image URL without entity, named by its title (issue #3) */

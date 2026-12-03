@@ -126,6 +126,9 @@ static void ha_forecast_changed(int page, int row, const ha_forecast_t *f, int n
 static void ha_calendar_changed(int page, int row, const cal_event_t *ev, int n, uint32_t mask, int64_t month);
 static void ha_climate_changed(int page, int row, const ha_climate_t *c, const char *name);
 static void ha_light_changed(int page, int row, const char *state, int pct, const char *name);
+static void ha_alarm_changed(int page, int row, const char *state, int code, bool arm_code, const char *name);
+static void ha_alarm_result(int page, int row, bool ok);
+static void alarm_pad_open(int pg, int i, int cmd);
 static void ha_todo_changed(int page, int row, const ha_todo_item_t *items, int n);
 static void ha_media_changed(int page, int row, const char *state, const char *title, const char *artist, const char *name);
 static void ha_weather_changed(int page, int row, const char *cond, const char *temp, const char *unit,
@@ -447,6 +450,8 @@ void app_main(void)
     ha_client_set_climate_cb(ha_climate_changed);
     ha_client_set_media_cb(ha_media_changed);
     ha_client_set_light_cb(ha_light_changed);
+    ha_client_set_alarm_cb(ha_alarm_changed);
+    ha_client_set_alarm_result_cb(ha_alarm_result);
     ha_client_set_todo_cb(ha_todo_changed);
     ha_client_set_icon_cb(ha_icon_changed);
     ha_client_set_views_cb(ha_views_changed);
@@ -2729,6 +2734,151 @@ static void ha_light_changed(int page, int row, const char *state, int pct, cons
     lvgl_port_unlock();
 }
 
+/* ---- Alarm-panel cards (issue #53): name and state, then the arm buttons (the card's
+ * `states`) while disarmed, else a Disarm button, like HA's card. A code is typed on the
+ * shared keypad (alarm_pad_open) and sent once; it is never kept. ---- */
+#define AL_MAX 6
+#define AL_RED 0xDB4437
+typedef struct {
+    lv_obj_t *name, *state, *btn[AL_MAX];
+    lv_coord_t x, w, y;                   /* where the button row goes */
+    uint8_t cmd[AL_MAX];                  /* ha_alarm_cmd_t of each visible button */
+    uint8_t n;                            /* visible buttons */
+    uint8_t code;                         /* code_format: 0 none, 1 number, 2 text */
+    bool arm_code;                        /* a code is needed to arm too */
+    char st[24];
+} al_t;
+static al_t *s_al[LAYOUT_MAX_PAGES][LAYOUT_MAX_ROWS];   /* allocated per card, freed with it */
+
+static void al_free_cb(lv_event_t *e)
+{
+    int idx = (int)(intptr_t)lv_event_get_user_data(e), pg = idx / LAYOUT_MAX_ROWS, i = idx % LAYOUT_MAX_ROWS;
+    free(s_al[pg][i]);
+    s_al[pg][i] = NULL;
+}
+
+static void al_paint(int pg, int i)
+{
+    al_t *a = s_al[pg][i];
+    if (!a) return;
+    static const struct { const char *k, *v; } TXT[] = {
+        {"disarmed", "Disarmed"}, {"armed_home", "Armed home"}, {"armed_away", "Armed away"}, {"armed_night", "Armed night"},
+        {"armed_vacation", "Armed vacation"}, {"armed_custom_bypass", "Armed custom"}, {"pending", "Pending"},
+        {"arming", "Arming"}, {"disarming", "Disarming"}, {"triggered", "Triggered"}, {"unavailable", "Unavailable"}, {"", "--"},
+    };
+    const char *txt = a->st;
+    for (size_t k = 0; k < sizeof(TXT) / sizeof(TXT[0]); k++) if (!strcmp(a->st, TXT[k].k)) txt = TXT[k].v;
+    lv_label_set_text(a->state, txt);
+    lv_obj_set_style_text_color(a->name, COL_SEC(s_light), 0);
+    lv_obj_set_style_text_color(a->state, !strcmp(a->st, "triggered") ? lv_color_hex(AL_RED) : COL_MAIN(s_light), 0);
+    static const struct { uint8_t bit, cmd; const char *label; } ARM[] = {
+        { LAYOUT_ALARM_HOME, HA_ALARM_HOME, "Home" }, { LAYOUT_ALARM_AWAY, HA_ALARM_AWAY, "Away" },
+        { LAYOUT_ALARM_NIGHT, HA_ALARM_NIGHT, "Night" }, { LAYOUT_ALARM_VACATION, HA_ALARM_VACATION, "Vacation" },
+        { LAYOUT_ALARM_BYPASS, HA_ALARM_BYPASS, "Custom" },
+    };
+    const char *label[AL_MAX];
+    a->n = 0;
+    if (!strcmp(a->st, "disarmed")) {
+        for (size_t k = 0; k < sizeof(ARM) / sizeof(ARM[0]); k++)
+            if (s_layout.pages[pg].items[i].flags & ARM[k].bit) { a->cmd[a->n] = ARM[k].cmd; label[a->n++] = ARM[k].label; }
+    } else if (a->st[0] && strcmp(a->st, "unavailable")) {
+        a->cmd[0] = HA_ALARM_DISARM; label[0] = "Disarm"; a->n = 1;
+    }
+    lv_coord_t gap = 6, bw = a->n ? (a->w - (a->n - 1) * gap) / a->n : 0;
+    for (int k = 0; k < AL_MAX; k++) {
+        if (k >= a->n) { lv_obj_add_flag(a->btn[k], LV_OBJ_FLAG_HIDDEN); continue; }
+        bool dis = a->cmd[k] == HA_ALARM_DISARM;
+        lv_obj_clear_flag(a->btn[k], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_size(a->btn[k], bw, TH_BTN - 6);
+        lv_obj_set_pos(a->btn[k], a->x + k * (bw + gap), a->y);
+        lv_obj_set_style_bg_color(a->btn[k], dis ? lv_color_hex(AL_RED) : COL_CARD(s_light), 0);
+        lv_obj_t *l = lv_obj_get_child(a->btn[k], 0);
+        lv_obj_set_width(l, bw - 4);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_color(l, dis ? lv_color_white() : COL_MAIN(s_light), 0);
+        lv_label_set_text(l, label[k]);
+        lv_obj_center(l);
+    }
+}
+
+static void create_alarm(lv_obj_t *page, int pg, int i)
+{
+    lv_area_t blk;
+    graph_block(GI(pg, i), &blk);
+    int h = lv_area_get_height(&blk);
+    const layout_item_t *it = &s_layout.pages[pg].items[i];
+    al_t *a = calloc(1, sizeof(*a));
+    if (!a) return;
+    s_al[pg][i] = a;
+    const lv_font_t *sf = &lv_font_latin_14, *vf = &lv_font_latin_16;
+    lv_coord_t total = vf->line_height + 8 + TH_BTN - 6;
+    lv_coord_t y = blk.y1 + LV_MAX((h - total) / 2, 0), x = blk.x1 + TEXT_PAD, r = blk.x2 - TEXT_PAD;
+    lv_coord_t tw = r - x;
+    a->state = lv_label_create(page);
+    lv_obj_add_event_cb(a->state, al_free_cb, LV_EVENT_DELETE, (void *)(intptr_t)(pg * LAYOUT_MAX_ROWS + i));
+    lv_obj_set_style_text_font(a->state, vf, 0);
+    lv_label_set_long_mode(a->state, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(a->state, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_size(a->state, tw * 9 / 20, vf->line_height);
+    lv_obj_set_pos(a->state, r - tw * 9 / 20, y);
+    a->name = lv_label_create(page);
+    lv_obj_set_style_text_font(a->name, sf, 0);
+    lv_label_set_long_mode(a->name, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(a->name, tw * 11 / 20 - 6, sf->line_height);
+    lv_obj_set_pos(a->name, x, y + vf->line_height - sf->line_height);
+    lv_label_set_text(a->name, it->name[0] ? it->name : it->entity);
+    a->x = x; a->w = tw; a->y = y + vf->line_height + 8;
+    for (int k = 0; k < AL_MAX; k++) {
+        lv_obj_t *b = lv_obj_create(page);
+        lv_obj_remove_style_all(b);
+        lv_obj_clear_flag(b, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);   /* taps: alarm_tap */
+        lv_obj_set_style_radius(b, 12, 0);
+        lv_obj_set_style_bg_opa(b, BTN_OPA, 0);
+        lv_obj_t *l = lv_label_create(b);
+        lv_obj_set_style_text_font(l, sf, 0);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        a->btn[k] = b;
+    }
+    al_paint(pg, i);
+}
+
+static bool alarm_tap(lv_point_t p)
+{
+    int pg = s_page;
+    if (pg >= PAGE_COUNT) return false;
+    for (int i = 0; i < ROWS(pg); i++) {
+        al_t *a = s_al[pg][i];
+        if (KIND(pg, i) != LAYOUT_ALARM || !a) continue;
+        for (int k = 0; k < a->n; k++) {
+            lv_area_t r;
+            lv_obj_get_coords(a->btn[k], &r);
+            if (p.x < r.x1 - 3 || p.x > r.x2 + 3 || p.y < r.y1 - 10 || p.y > r.y2 + 10) continue;
+            bool need = a->code && (a->cmd[k] == HA_ALARM_DISARM || a->arm_code);
+            if (need && a->code == 1) alarm_pad_open(pg, i, a->cmd[k]);
+            else {
+                if (need) ESP_LOGW("ui", "alarm: text codes can't be entered on the board");
+                ha_client_alarm(pg, i, (ha_alarm_cmd_t)a->cmd[k], NULL);   /* state follows from HA */
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+static void ha_alarm_changed(int page, int row, const char *state, int code, bool arm_code, const char *name)
+{
+    if (!lvgl_port_lock(0)) return;
+    if (page >= 0 && page < PAGE_COUNT && row >= 0 && row < ROWS(page) && KIND(page, row) == LAYOUT_ALARM && s_al[page][row]) {
+        al_t *a = s_al[page][row];
+        snprintf(a->st, sizeof(a->st), "%s", state);
+        a->code = code;
+        a->arm_code = arm_code;
+        if (name && !s_layout.pages[page].items[row].name[0]) lv_label_set_text(a->name, name);
+        al_paint(page, row);
+    }
+    lvgl_port_unlock();
+}
+
 /* ---- Clock pages: the board's time (set from HA's responses), updated every second ---- */
 /* one set per block, indexed GI(page, row) */
 static lv_obj_t *s_clk_time[GRAPHS], *s_clk_small[GRAPHS];   /* no date, like HA's card */
@@ -2955,6 +3105,7 @@ static void apply_temp_theme(bool light)
             if (KIND(pg, i) == LAYOUT_THERMOSTAT) th_paint(pg, i);
             if (KIND(pg, i) == LAYOUT_MEDIA) med_paint(pg, i);
             if (KIND(pg, i) == LAYOUT_LIGHT) lt_paint(pg, i);
+            if (KIND(pg, i) == LAYOUT_ALARM) al_paint(pg, i);
             if (KIND(pg, i) == LAYOUT_GLANCE || KIND(pg, i) == LAYOUT_ENTITIES) {
                 if (s_gl_name[pg][i]) lv_obj_set_style_text_color(s_gl_name[pg][i], sub, 0);
                 if (s_gl_state[pg][i]) lv_obj_set_style_text_color(s_gl_state[pg][i], val, 0);
@@ -3458,6 +3609,7 @@ static void create_pages(lv_obj_t *scr)
             if (it->kind == LAYOUT_THERMOSTAT) { create_thermostat(page, pg, i); continue; }
             if (it->kind == LAYOUT_MEDIA) { create_media(page, pg, i); continue; }
             if (it->kind == LAYOUT_LIGHT) { create_light(page, pg, i); continue; }
+            if (it->kind == LAYOUT_ALARM) { create_alarm(page, pg, i); continue; }
             if (it->kind == LAYOUT_CALENDAR) { create_calendar(page, pg, i); cal_draw(pg, i); continue; }
             if (it->kind == LAYOUT_TODO) { create_todo(page, pg, i); todo_draw(pg, i); continue; }
             lv_coord_t cx, y;
@@ -3782,7 +3934,7 @@ static void value_tap(lv_point_t p);
 static void value_tap(lv_point_t p)
 {
     if (s_view_pending) return;           /* the old view, held until the new one has its data */
-    if (button_tap(p) || thermostat_tap(p) || media_tap(p) || light_tap(p) || todo_tap(p)) return;
+    if (button_tap(p) || thermostat_tap(p) || media_tap(p) || light_tap(p) || todo_tap(p) || alarm_tap(p)) return;
     for (int g = 0; g < GROUPS; g++) {
         if (group_page(g) != s_page) continue;
         lv_obj_t *o[3];
@@ -5392,6 +5544,121 @@ static void choose_open(bool dashboards)
         lv_obj_set_style_text_color(l, text, 0);
         lv_obj_center(l);
     }
+}
+
+/* Alarm keypad: one overlay for every alarm card. The digits live here until sent, then are
+ * wiped; they are shown as stars. Called with the LVGL lock held (events, callbacks). */
+#define PAD_MAX 10
+static struct { lv_obj_t *root, *title, *dots; int pg, i, cmd, len; char digits[PAD_MAX + 1]; bool busy; } s_pad;
+
+static void pad_close(void)
+{
+    if (s_pad.root) lv_obj_del_async(s_pad.root);
+    memset(&s_pad, 0, sizeof(s_pad));
+}
+
+static void pad_show_dots(void)
+{
+    char st[PAD_MAX * 2 + 1] = "";
+    for (int k = 0; k < s_pad.len; k++) strcat(st, "* ");
+    lv_label_set_text(s_pad.dots, st[0] ? st : " ");
+}
+
+static void pad_cancel_cb(lv_event_t *e) { (void)e; pad_close(); }
+
+static void pad_key_cb(lv_event_t *e)
+{
+    lv_obj_t *m = lv_event_get_target(e);
+    uint32_t id = lv_btnmatrix_get_selected_btn(m);
+    const char *t = id == LV_BTNMATRIX_BTN_NONE ? NULL : lv_btnmatrix_get_btn_text(m, id);
+    if (!t || s_pad.busy) return;
+    if (!strcmp(t, "C")) {
+        if (s_pad.len) s_pad.digits[--s_pad.len] = 0;
+    } else if (!strcmp(t, "OK")) {
+        if (!s_pad.len) return;
+        if (s_pad.pg >= PAGE_COUNT || s_pad.i >= ROWS(s_pad.pg) || KIND(s_pad.pg, s_pad.i) != LAYOUT_ALARM) { pad_close(); return; }
+        s_pad.busy = true;
+        lv_label_set_text(s_pad.title, "Sending...");
+        ha_client_alarm(s_pad.pg, s_pad.i, (ha_alarm_cmd_t)s_pad.cmd, s_pad.digits);   /* copied there */
+        memset(s_pad.digits, 0, sizeof(s_pad.digits));
+        s_pad.len = 0;
+    } else if (s_pad.len < PAD_MAX) {
+        s_pad.digits[s_pad.len++] = t[0];
+    }
+    pad_show_dots();
+}
+
+static void alarm_pad_open(int pg, int i, int cmd)
+{
+    if (s_pad.root) return;
+    memset(&s_pad, 0, sizeof(s_pad));
+    s_pad.pg = pg; s_pad.i = i; s_pad.cmd = cmd;
+    lv_color_t text = s_light ? lv_color_hex(0x1C1C1E) : lv_color_white();
+    lv_obj_t *r = s_pad.root = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(r);
+    lv_obj_set_size(r, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(r, lv_color_hex(s_light ? 0xF2F2F7 : 0x101317), 0);
+    lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(r, 8 + BSP_CORNER_PAD, 0);
+    lv_obj_set_style_pad_row(r, 4, 0);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_COLUMN);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);          /* swallows taps and swipes */
+    lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *hd = lv_obj_create(r);
+    lv_obj_remove_style_all(hd);
+    lv_obj_set_size(hd, LV_PCT(100), CFG_PX(30));
+    s_pad.title = lv_label_create(hd);
+    lv_label_set_text(s_pad.title, cmd == HA_ALARM_DISARM ? "Enter code to disarm" : "Enter code to arm");
+    lv_obj_set_style_text_font(s_pad.title, &CFG_F16, 0);
+    lv_obj_set_style_text_color(s_pad.title, text, 0);
+    lv_obj_align(s_pad.title, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *c = lv_label_create(hd);
+    lv_label_set_text(c, "Cancel");
+    lv_obj_set_style_text_font(c, &CFG_F16, 0);
+    lv_obj_set_style_text_color(c, lv_color_hex(0x18BCF2), 0);
+    lv_obj_align(c, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_ADV_HITTEST);
+    lv_obj_set_ext_click_area(c, 12);
+    lv_obj_add_event_cb(c, pad_cancel_cb, LV_EVENT_CLICKED, NULL);
+
+    s_pad.dots = lv_label_create(r);
+    lv_obj_set_width(s_pad.dots, LV_PCT(100));
+    lv_obj_set_style_text_align(s_pad.dots, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(s_pad.dots, &CFG_F20, 0);
+    lv_obj_set_style_text_color(s_pad.dots, text, 0);
+    lv_label_set_text(s_pad.dots, " ");
+
+    static const char *MAP[] = { "1", "2", "3", "\n", "4", "5", "6", "\n", "7", "8", "9", "\n", "C", "0", "OK", "" };
+    lv_obj_t *m = lv_btnmatrix_create(r);
+    lv_btnmatrix_set_map(m, MAP);
+    lv_obj_set_width(m, LV_PCT(100));
+    lv_obj_set_flex_grow(m, 1);
+    lv_obj_set_style_pad_all(m, 0, 0);
+    lv_obj_set_style_pad_gap(m, 6, 0);
+    lv_obj_set_style_border_width(m, 0, 0);
+    lv_obj_set_style_bg_opa(m, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_radius(m, 10, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(m, lv_color_hex(s_light ? 0xFFFFFF : 0x24282F), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(m, lv_color_hex(0x18BCF2), LV_PART_ITEMS | LV_STATE_PRESSED);
+    lv_obj_set_style_shadow_width(m, 0, LV_PART_ITEMS);
+    lv_obj_set_style_text_font(m, &CFG_F20, LV_PART_ITEMS);
+    lv_obj_set_style_text_color(m, text, LV_PART_ITEMS);
+    lv_obj_add_event_cb(m, pad_key_cb, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
+/* Result of a command (HA task): a refused one with the keypad open = wrong code, try again */
+static void ha_alarm_result(int page, int row, bool ok)
+{
+    if (!lvgl_port_lock(0)) return;
+    if (s_pad.root && s_pad.busy && s_pad.pg == page && s_pad.i == row) {
+        if (ok) pad_close();
+        else {
+            s_pad.busy = false;
+            lv_label_set_text(s_pad.title, "Wrong code, try again");
+        }
+    }
+    lvgl_port_unlock();
 }
 
 /* The board's own settings, for helpers created after setup (network task) */
