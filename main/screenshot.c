@@ -56,6 +56,8 @@ void screenshot_set_cfg_cb(void (*cb)(int)) { s_cfg = cb; }
 void screenshot_set_view_cb(void (*cb)(int)) { s_view = cb; }
 static void (*s_rot)(int);
 void screenshot_set_rot_cb(void (*cb)(int)) { s_rot = cb; }
+static void (*s_theme)(int);
+void screenshot_set_theme_cb(void (*cb)(int)) { s_theme = cb; }
 void screenshot_set_page_cb(void (*cb)(int)) { s_page = cb; }
 void screenshot_set_touch_cb(void (*cb)(void)) { s_touch = cb; }
 
@@ -108,6 +110,10 @@ static void task(void *arg)
         else if (c == 'R') {              /* R<n>: turn to rotation n (0..3) */
             if (port_read(&c, pdMS_TO_TICKS(500)) == 1 && c >= '0' && c <= '3'
                 && s_rot && lvgl_port_lock(0)) { s_rot(c - '0'); lvgl_port_unlock(); }
+        }
+        else if (c == 'M') {              /* M<0|1>: dark / light theme */
+            if (port_read(&c, pdMS_TO_TICKS(500)) == 1 && (c == '0' || c == '1')
+                && s_theme && lvgl_port_lock(0)) { s_theme(c - '0'); lvgl_port_unlock(); }
         }
         else if (c == 'C') {              /* C<n>: open config panel page n; C9 closes it */
             if (port_read(&c, pdMS_TO_TICKS(500)) == 1 && c >= '0' && c <= '9'

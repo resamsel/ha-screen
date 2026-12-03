@@ -11,5 +11,7 @@ void screenshot_set_tap_cb(void (*cb)(int x, int y));
 void screenshot_set_view_cb(void (*cb)(int));
 /* R<n>: turn the screen to rotation n (0..3), as the IMU would */
 void screenshot_set_rot_cb(void (*cb)(int));
+/* M<n>: set the theme, 0 dark, 1 light (for testing; written to HA's theme helper like a tap) */
+void screenshot_set_theme_cb(void (*cb)(int));
 /* 'C<n>' over USB: open config panel page n, 'C9' closes it (for screenshots) */
 void screenshot_set_cfg_cb(void (*cb)(int));

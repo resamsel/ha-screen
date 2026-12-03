@@ -3,6 +3,8 @@
   s / S        screenshot (S: as if the screen was just touched)
   0..9         show main page n
   V<n>         show dashboard view n
+  R<n>         rotate to 0..3 (0 portrait, 1 landscape, 2/3 upside down)
+  M<n>         theme: 0 dark, 1 light (written to HA's theme helper)
   C<n>         open config panel screen n (0 list .. 7), C9 closes it
   T<x>,<y>\\n   tap at x,y
 
@@ -37,6 +39,12 @@ class Device:
 
     def page(self, n):
         self.send(str(n))
+
+    def rot(self, n):
+        self.send("R%d" % n, settle=2.0)      # portrait <-> landscape rebuilds the UI
+
+    def theme(self, light):
+        self.send("M%d" % (1 if light else 0), settle=1.5)
 
     def cfg(self, n):
         self.send("C%d" % n)
