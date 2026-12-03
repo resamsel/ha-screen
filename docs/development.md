@@ -13,6 +13,20 @@ docker run --rm -v "$PWD":/project -w /project espressif/idf:v5.3.2 sh test/run.
 
 Add a case to `test/layout_test.c` or `test/names_test.c` for every parser or naming fix.
 
+## Screenshot regression tests
+
+`test/e2e/test_screenshots.py` compares every main page and config screen of the flashed board with
+reference images in `test/e2e/references/` (named by screen, size and theme; 1 % of the pixels may
+differ). Write the references once on a known-good build, review them and commit:
+
+```bash
+pytest test/e2e/test_screenshots.py --port <port> --update-references
+```
+
+Regions that change by themselves (clock, live values) go in `test/e2e/references/masks.json`.
+Without a reference a test is skipped; a mismatch writes the screenshot and a diff to
+`test/e2e/out/` (git-ignored).
+
 ## Boards
 
 | | Waveshare ESP32-C6-Touch-LCD-1.47 | ThingPulse ePulse Feather + 3.5" wing | Waveshare ESP32-C6-Touch-AMOLED-1.8 |

@@ -89,3 +89,4 @@ sdkconfig.thingpulse.old
 build-amoled/
 sdkconfig.amoled
 sdkconfig.amoled.old
+test/e2e/out/
