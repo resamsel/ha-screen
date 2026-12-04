@@ -4547,7 +4547,7 @@ static void fw_progress(ota_state_t st, int pct, const char *msg)
     if (st == OTA_FAILED || st == OTA_UP_TO_DATE) ha_client_set_ota_result(msg);   /* reaches HA with the next diagnostics */
 }
 
-/* HA task: input_text.<name>_ota_firmware got a release tag or image URL (issue #109) */
+/* HA task: input_text.<name>_ota_version got a release tag or image URL (issue #109) */
 static void ha_ota(const char *ref)
 {
     char url[256];
