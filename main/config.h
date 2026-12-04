@@ -83,12 +83,13 @@
  * installs, and mdi_icons.bin next to it for the icons partition. A GitHub release's assets; the release workflow uploads it on each v* tag */
 #include "sdkconfig.h"
 #if defined(CONFIG_HA_SCREEN_BOARD_THINGPULSE_EPULSE_35)   /* each board has its own release asset */
-#define HA_OTA_URL           "https://github.com/resamsel/ha-screen/releases/latest/download/ha-screen-thingpulse.bin"
+#define HA_OTA_ASSET         "ha-screen-thingpulse.bin"
 #elif defined(CONFIG_HA_SCREEN_BOARD_WAVESHARE_C6_AMOLED_18)
-#define HA_OTA_URL           "https://github.com/resamsel/ha-screen/releases/latest/download/ha-screen-amoled.bin"
+#define HA_OTA_ASSET         "ha-screen-amoled.bin"
 #else
-#define HA_OTA_URL           "https://github.com/resamsel/ha-screen/releases/latest/download/ha-screen.bin"
+#define HA_OTA_ASSET         "ha-screen.bin"
 #endif
+#define HA_OTA_URL           "https://github.com/resamsel/ha-screen/releases/latest/download/" HA_OTA_ASSET
 /* A newly installed image counts as good once it has run this long; a crash or reset before
  * that boots the previous one again */
 #define HA_OTA_CONFIRM_MS    60000

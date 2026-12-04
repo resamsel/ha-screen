@@ -141,6 +141,12 @@ fits a slot), the `cache` and `otadata`. NVS stays where it was, so a board keep
   (`alloc(16749 bytes) failed`). In update mode the largest block is ~139 KB. The flag is
   erased before the download starts, so a crash there can't loop. Versions are only compared for
   equality, so a board on a dev build always installs the latest release.
+- **Update from HA** (issue #109): `input_text.<name>_ota_url` (created with the other helpers,
+  `HELPERS_VERSION` 9) is subscribed live like the notification helper. `ha_ota()` in `main.c` turns
+  the value into a URL with `ota_ref_url()` (`main/ota_ref.c`, host-tested: a tag becomes the
+  release's `HA_OTA_ASSET`, a full URL must be https on GitHub's hosts), empties the helper and runs
+  the same `ota_start()` path as the Firmware page. Failures and the update-mode result go to
+  `sensor.<name>_firmware`'s `last_update` attribute (`ha_client_set_ota_result`).
 - **Rollback**: a new image is on trial until it has run `HA_OTA_CONFIRM_MS` (60 s); a crash,
   watchdog or reset before that boots the previous image again.
 - **Testing OTA locally**: add `CONFIG_ESP_HTTPS_OTA_ALLOW_HTTP=y`, point `HA_OTA_URL` at
