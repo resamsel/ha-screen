@@ -95,7 +95,7 @@ it exists and isn't empty, overrides it. The board creates that helper too (with
 | `input_number.kitchen_page`                 | page, from 1 (min 1, max 8, step 1)           |
 | `input_text.kitchen_notification`           | a message to show (see Notifications)         |
 | `input_boolean.kitchen_auto_rotate`         | turn the screen with the board (see Auto-rotate) |
-| `input_text.kitchen_ota_url`                | install a firmware from HA (see Firmware updates) |
+| `input_text.kitchen_ota_firmware`                | install a firmware from HA (see Firmware updates) |
 
 Renaming the board in HA switches it to the new helpers right away; the last name is kept in
 flash. Dashboard, view and page are synced both ways (the last change wins): setting them in
@@ -145,7 +145,7 @@ the new firmware doesn't run for a minute, the board goes back to the previous o
 flashed before OTA support need one USB flash of everything first (see `docs/development.md`).
 
 HA can start an update too, with a specific build: write a release tag (`v1.4.0`, or `latest`) or
-a full `https://github.com/...` image URL to `input_text.<name>_ota_url`. The board empties the
+a full `https://github.com/...` image URL to `input_text.<name>_ota_firmware`. The board empties the
 helper, installs that image (and the icons next to it, same release) and restarts; progress shows
 on the *Firmware* page, and the outcome is attribute `last_update` of `sensor.<name>_firmware`
 (the state is the version after the restart). Other hosts than GitHub are refused. The rollback
@@ -154,7 +154,7 @@ after a minute without a healthy start applies as usual; there is no downgrade g
 ```yaml
 action: input_text.set_value
 target:
-  entity_id: input_text.kitchen_ota_url
+  entity_id: input_text.kitchen_ota_firmware
 data:
   value: "v1.4.0"
 ```
