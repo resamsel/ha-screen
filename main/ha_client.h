@@ -120,6 +120,13 @@ typedef void (*ha_notify_cb_t)(const char *text);
 void ha_client_set_notify_cb(ha_notify_cb_t cb);
 void ha_client_notify_clear(void);
 
+/* Remote OTA (issue #109): "<board> ota url" input_text. HA writes a release tag or an image
+ * URL; the callback runs on the HA task with each new non-empty value and the helper is emptied
+ * at once. ha_client_set_ota_result() puts the last update's outcome on sensor.<name>_firmware
+ * (attribute last_update). */
+void ha_client_set_ota_cb(ha_notify_cb_t cb);
+void ha_client_set_ota_result(const char *msg);
+
 /* Picture card (picture-entity): pixels = w*h RGB565 in LVGL's byte order (LV_COLOR_16_SWAP),
  * the whole image scaled to fit w x h of the requested size; name = card name or friendly_name.
  * zoom 2: decoded at half size for lack of memory, show it zoomed 2x.

@@ -169,6 +169,11 @@ static ha_nav_cb_t s_nav_cb;
 void ha_client_set_nav_cb(ha_nav_cb_t cb) { s_nav_cb = cb; }
 static ha_notify_cb_t s_notify_cb;
 void ha_client_set_notify_cb(ha_notify_cb_t cb) { s_notify_cb = cb; }
+static ha_notify_cb_t s_ota_cb;
+static volatile bool s_ota_clear;       /* empty the ota url helper once it was taken */
+static char s_ota_result[64];
+void ha_client_set_ota_cb(ha_notify_cb_t cb) { s_ota_cb = cb; }
+void ha_client_set_ota_result(const char *msg) { snprintf(s_ota_result, sizeof(s_ota_result), "%s", msg ? msg : ""); }
 static char s_nav_dash[32], s_nav_view[32];
 static bool s_nav_dash_ok, s_nav_view_ok;
 static int s_nav_page = -1;
@@ -527,19 +532,19 @@ static char s_board_raw[32];            /* the name as typed in the setup portal
 static bool s_name_push;                /* portal saved a name: write it to the HA helper */
 /* Bump when a firmware adds board helpers: boards set up before then create the new ones
  * once (2: night, night brightness, screen timeout, issue #17; 3: notification, issue #19; 4: auto-rotate, issue #42) */
-#define HELPERS_VERSION 8   /* 8: the name helper input_text.screen_xxxxxx */
+#define HELPERS_VERSION 9   /* 8: the name helper input_text.screen_xxxxxx */
 static bool s_mkhelp;                   /* portal saved: create the missing helpers once */
 static ha_local_cb_t s_local_cb;
 void ha_client_set_local_cb(ha_local_cb_t cb) { s_local_cb = cb; }
 static volatile bool s_name_changed;    /* live event: the name entity changed */
 static struct {
     char theme[80], land[80], pres[80], pres_int[80], bri[80], dash[80], view[80], page[80];
-    char night[80], night_bri[80], scr_to[80], notify[80], autorot[80], motion[80], saver[80];
+    char night[80], night_bri[80], scr_to[80], notify[80], autorot[80], motion[80], saver[80], ota[80];
 } s_ent;
 /* Which board helpers HA has: 1 yes, 0 no (404), -1 not asked yet. Every helper is optional:
  * without one the board keeps that setting itself, and writes to a missing one are skipped. */
-enum { H_THEME, H_LAND, H_PRES, H_PRES_INT, H_BRI, H_DASH, H_VIEW, H_PAGE, H_NIGHT, H_NIGHT_BRI, H_SCR_TO, H_NOTIFY, H_AUTOROT, H_MOTION, H_SAVER, H_COUNT };
-static int8_t s_has[H_COUNT] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+enum { H_THEME, H_LAND, H_PRES, H_PRES_INT, H_BRI, H_DASH, H_VIEW, H_PAGE, H_NIGHT, H_NIGHT_BRI, H_SCR_TO, H_NOTIFY, H_AUTOROT, H_MOTION, H_SAVER, H_OTA, H_COUNT };
+static int8_t s_has[H_COUNT] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
 static bool has(int h) { return s_has[h] != 0; }
 static ha_setup_cb_t s_setup_cb;
 void ha_client_set_setup_cb(ha_setup_cb_t cb) { s_setup_cb = cb; }
@@ -564,6 +569,7 @@ static void ent_build(void)
     snprintf(s_ent.autorot, 80, "input_boolean.%s_auto_rotate", b);
     snprintf(s_ent.motion, 80, "input_boolean.%s_motion_wake", b);
     snprintf(s_ent.saver, 80, "input_boolean.%s_screensaver", b);
+    snprintf(s_ent.ota, 80, "input_text.%s_ota_url", b);
 }
 
 /* Like HA's object IDs: lowercase, runs of anything else become one '_', no '_' at the ends */
@@ -815,8 +821,8 @@ static void report_diag(void)
     diag_post("uptime", body);
     const esp_app_desc_t *app = esp_app_get_description();
     snprintf(body, sizeof(body), "{\"state\":\"%.31s\",\"attributes\":{\"friendly_name\":\"%s firmware\","
-             "\"built\":\"%.15s %.15s\",\"idf\":\"%.31s\",\"reset_reason\":\"%s\"}}",
-             app->version, diag_name(), app->date, app->time, app->idf_ver, reset_reason_str(esp_reset_reason()));
+             "\"built\":\"%.15s %.15s\",\"idf\":\"%.31s\",\"reset_reason\":\"%s\",\"last_update\":\"%s\"}}",
+             app->version, diag_name(), app->date, app->time, app->idf_ver, reset_reason_str(esp_reset_reason()), s_ota_result);
     diag_post("firmware", body);
     report_imu();
 }
@@ -1272,7 +1278,7 @@ static void name_push_done(void)
 /* For the log, indexed by H_*: one per helper, or the build fails */
 static const char *const HELPER_NAME[] = {
     "theme", "landscape", "presentation", "presentation interval", "brightness", "dashboard", "view", "page",
-    "night", "night brightness", "screen timeout", "notification", "auto rotate", "motion wake", "screensaver",
+    "night", "night brightness", "screen timeout", "notification", "auto rotate", "motion wake", "screensaver", "ota url",
 };
 _Static_assert(sizeof(HELPER_NAME) / sizeof(HELPER_NAME[0]) == H_COUNT, "a name for every helper");
 
@@ -1327,6 +1333,7 @@ static void create_helpers(void)
         case H_AUTOROT: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s auto rotate\",\"icon\":\"mdi:screen-rotation\",\"initial\":%s", b, L.auto_rot ? "true" : "false"); break;
         case H_MOTION: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s motion wake\",\"icon\":\"mdi:gesture-tap-hold\",\"initial\":%s", b, L.motion ? "true" : "false"); break;
         case H_SAVER: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s screensaver\",\"icon\":\"mdi:clock-outline\",\"initial\":%s", b, L.saver ? "true" : "false"); break;
+        case H_OTA: snprintf(body, sizeof(body), "\"type\":\"input_text/create\",\"name\":\"%s ota url\",\"max\":255,\"icon\":\"mdi:update\",\"initial\":\"\"", b); break;
         case H_NOTIFY: snprintf(body, sizeof(body), "\"type\":\"input_text/create\",\"name\":\"%s notification\",\"max\":255,\"icon\":\"mdi:message-alert\",\"initial\":\"\"", b); break;
         }
         char *res = dash_ws_call(d, body);
@@ -1452,6 +1459,7 @@ static bool fetch_state(void)
         else if (strstr(r->buf, "\"state\":\"off\"")) s_saver_cb(false);
     }
 
+    if (s_has[H_OTA] < 0) helper_get(s_ent.ota, r, H_OTA);   /* likewise: values come live */
     if (s_has[H_NOTIFY] < 0) helper_get(s_ent.notify, r, H_NOTIFY);   /* only whether it's there: messages come live */
 
     /* Brightness: input_number state like "42.0" plus its min/max attributes */
@@ -2857,6 +2865,7 @@ static bool live_start(void)
         ids[n++] = s_ent.autorot;
         ids[n++] = s_ent.motion;
         ids[n++] = s_ent.saver;
+        ids[n++] = s_ent.ota;
     }
     for (int pg = 0; pg < s_layout.count; pg++)
         for (int i = 0; i < s_layout.pages[pg].count; i++) {
@@ -2992,6 +3001,15 @@ static void live_drain(void)
                 if (notify_new(&seen, live_text(s_live, ch[k]), text, sizeof(text)) && s_notify_cb) s_notify_cb(text);
                 continue;
             }
+            if (s_board[0] && !strcmp(live_id(s_live, ch[k]), s_ent.ota)) {
+                char ref[NOTIFY_MAX];
+                if (notify_text(live_text(s_live, ch[k]), ref, sizeof(ref))) {
+                    s_ota_clear = true;
+                    if (s_events) xEventGroupSetBits(s_events, NOTIFY_BIT);
+                    if (s_ota_cb) s_ota_cb(ref);
+                }
+                continue;
+            }
             if (live_json(s_live, ch[k], json, sizeof(json))) live_dispatch(live_id(s_live, ch[k]), json);
         }
     }
@@ -3086,6 +3104,14 @@ static bool do_user(EventBits_t b)
         ok &= st >= 200 && st < 300;
         snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\",\"value\":%d}", s_ent.scr_to, s_set_scr_to);
         st = has(H_SCR_TO) ? ha_service("/api/services/input_number/set_value", sb) : 200;
+        ok &= st >= 200 && st < 300;
+    }
+    if (s_ota_clear && has(H_OTA)) {      /* taken: empty again, so the same tag can be sent twice */
+        char sb[128];
+        s_ota_clear = false;
+        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\",\"value\":\"\"}", s_ent.ota);
+        int st = ha_service("/api/services/input_text/set_value", sb);
+        if (st < 200 || st >= 300) s_ota_clear = true;   /* try again next round */
         ok &= st >= 200 && st < 300;
     }
     if (b & NOTIFY_BIT) {                 /* empty again: the same text later shows again */
