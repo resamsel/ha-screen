@@ -170,7 +170,7 @@ void ha_client_set_nav_cb(ha_nav_cb_t cb) { s_nav_cb = cb; }
 static ha_notify_cb_t s_notify_cb;
 void ha_client_set_notify_cb(ha_notify_cb_t cb) { s_notify_cb = cb; }
 static ha_notify_cb_t s_ota_cb;
-static volatile bool s_ota_clear;       /* empty the ota firmware helper once it was taken */
+static volatile bool s_ota_clear;       /* empty the ota version helper once it was taken */
 static char s_ota_result[64];
 void ha_client_set_ota_cb(ha_notify_cb_t cb) { s_ota_cb = cb; }
 void ha_client_set_ota_result(const char *msg) { snprintf(s_ota_result, sizeof(s_ota_result), "%s", msg ? msg : ""); }
@@ -569,7 +569,7 @@ static void ent_build(void)
     snprintf(s_ent.autorot, 80, "input_boolean.%s_auto_rotate", b);
     snprintf(s_ent.motion, 80, "input_boolean.%s_motion_wake", b);
     snprintf(s_ent.saver, 80, "input_boolean.%s_screensaver", b);
-    snprintf(s_ent.ota, 80, "input_text.%s_ota_firmware", b);
+    snprintf(s_ent.ota, 80, "input_text.%s_ota_version", b);
 }
 
 /* Like HA's object IDs: lowercase, runs of anything else become one '_', no '_' at the ends */
@@ -1278,7 +1278,7 @@ static void name_push_done(void)
 /* For the log, indexed by H_*: one per helper, or the build fails */
 static const char *const HELPER_NAME[] = {
     "theme", "landscape", "presentation", "presentation interval", "brightness", "dashboard", "view", "page",
-    "night", "night brightness", "screen timeout", "notification", "auto rotate", "motion wake", "screensaver", "ota firmware",
+    "night", "night brightness", "screen timeout", "notification", "auto rotate", "motion wake", "screensaver", "ota version",
 };
 _Static_assert(sizeof(HELPER_NAME) / sizeof(HELPER_NAME[0]) == H_COUNT, "a name for every helper");
 
@@ -1333,7 +1333,7 @@ static void create_helpers(void)
         case H_AUTOROT: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s auto rotate\",\"icon\":\"mdi:screen-rotation\",\"initial\":%s", b, L.auto_rot ? "true" : "false"); break;
         case H_MOTION: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s motion wake\",\"icon\":\"mdi:gesture-tap-hold\",\"initial\":%s", b, L.motion ? "true" : "false"); break;
         case H_SAVER: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s screensaver\",\"icon\":\"mdi:clock-outline\",\"initial\":%s", b, L.saver ? "true" : "false"); break;
-        case H_OTA: snprintf(body, sizeof(body), "\"type\":\"input_text/create\",\"name\":\"%s ota firmware\",\"max\":255,\"icon\":\"mdi:update\",\"initial\":\"\"", b); break;
+        case H_OTA: snprintf(body, sizeof(body), "\"type\":\"input_text/create\",\"name\":\"%s ota version\",\"max\":255,\"icon\":\"mdi:update\",\"initial\":\"\"", b); break;
         case H_NOTIFY: snprintf(body, sizeof(body), "\"type\":\"input_text/create\",\"name\":\"%s notification\",\"max\":255,\"icon\":\"mdi:message-alert\",\"initial\":\"\"", b); break;
         }
         char *res = dash_ws_call(d, body);
