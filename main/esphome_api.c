@@ -1,4 +1,5 @@
-/* ESPHome native API, plaintext, read-only (issue #77 step 1).
+/* ESPHome native API, plaintext (issue #77): diagnostics as sensors (step 1),
+ * board settings as switch / number entities HA can change (step 2).
  *
  * Home Assistant finds the board through mDNS (_esphomelib._tcp), connects to
  * TCP 6053 and talks protobuf messages framed as
@@ -30,6 +31,13 @@
 #include "ha_client.h"
 #include "esphome_api.h"
 
+#ifndef BSP_EPAPER
+#define BSP_EPAPER 0
+#endif
+#ifndef BSP_HAS_IMU
+#define BSP_HAS_IMU 0
+#endif
+
 #define TAG "esphome_api"
 #define API_PORT 6053
 #define STATE_PUSH_MS 30000
@@ -44,9 +52,15 @@ enum {
     MSG_LIST_BINARY_SENSOR = 12, MSG_LIST_SENSOR = 16, MSG_LIST_TEXT_SENSOR = 18,
     MSG_LIST_DONE = 19, MSG_SUBSCRIBE_STATES = 20, MSG_BINARY_SENSOR_STATE = 21,
     MSG_SENSOR_STATE = 25, MSG_TEXT_SENSOR_STATE = 27,
+    MSG_LIST_SWITCH = 17, MSG_SWITCH_STATE = 26, MSG_SWITCH_CMD = 33,
+    MSG_LIST_NUMBER = 49, MSG_NUMBER_STATE = 50, MSG_NUMBER_CMD = 51,
+    MSG_LIST_SELECT = 52, MSG_SELECT_STATE = 53, MSG_SELECT_CMD = 54,
+    MSG_LIST_TEXT = 97, MSG_TEXT_STATE = 98, MSG_TEXT_CMD = 99,
 };
-enum { ENT_SENSOR, ENT_BINARY, ENT_TEXT };
+enum { ENT_SENSOR, ENT_BINARY, ENT_TEXT, ENT_SWITCH, ENT_NUMBER, ENT_SELECT, ENT_TEXT_IN };
+enum { NM_BOX = 1, NM_SLIDER = 2 };
 enum { SC_NONE = 0, SC_MEASUREMENT = 1, SC_TOTAL_INCREASING = 2 };
+#define CATEGORY_CONFIG 1
 #define CATEGORY_DIAGNOSTIC 2
 
 typedef struct {
@@ -55,9 +69,18 @@ typedef struct {
     const char *object_id, *name, *unit, *device_class;
     uint8_t state_class;
     int8_t decimals;
+    int8_t setting;          /* switch / number: esphome_setting_t */
+    float min, max, step;    /* number */
+    uint8_t mode;            /* number: NM_* */
+    const char *icon;
 } entity_t;
 
 enum { K_RSSI = 1, K_HEAP, K_UPTIME, K_FIRMWARE, K_BATTERY, K_USB, K_TEMP, K_HUMIDITY };
+#define K_SETTING(s) (100 + (s))   /* setting entities: key = 100 + esphome_setting_t */
+#define SW(s, id, nm, ic) {K_SETTING(s), ENT_SWITCH, id, nm, NULL, NULL, SC_NONE, 0, s, 0, 0, 0, 0, ic}
+#define SEL(s, id, nm, ic) {K_SETTING(s), ENT_SELECT, id, nm, NULL, NULL, SC_NONE, 0, s, 0, 0, 0, 0, ic}
+#define TXT(s, id, nm, ic) {K_SETTING(s), ENT_TEXT_IN, id, nm, NULL, NULL, SC_NONE, 0, s, 0, 255, 0, 0, ic}
+#define NUM(s, id, nm, unit, lo, hi, st, md, ic) {K_SETTING(s), ENT_NUMBER, id, nm, unit, NULL, SC_NONE, 0, s, lo, hi, st, md, ic}
 
 static const entity_t s_ents[] = {
     {K_RSSI, ENT_SENSOR, "wifi_signal", "Wi-Fi signal", "dBm", "signal_strength", SC_MEASUREMENT, 0},
@@ -68,6 +91,27 @@ static const entity_t s_ents[] = {
     {K_BATTERY, ENT_SENSOR, "battery", "Battery", "%", "battery", SC_MEASUREMENT, 0},
     {K_USB, ENT_BINARY, "usb", "USB", NULL, "plug", SC_NONE, 0},
 #endif
+#if !BSP_EPAPER
+    SW(ES_DARK, "dark_theme", "Dark theme", "mdi:theme-light-dark"),
+#endif
+    SW(ES_LANDSCAPE, "landscape", "Landscape", "mdi:phone-rotate-landscape"),
+    SW(ES_PRES, "presentation", "Presentation", "mdi:presentation-play"),
+    NUM(ES_PRES_SECS, "presentation_interval", "Presentation interval", "s", 1, 600, 1, NM_BOX, "mdi:timer-outline"),
+#if !BSP_EPAPER   /* no backlight: brightness and night mode change nothing */
+    NUM(ES_BRIGHTNESS, "brightness", "Brightness", "%", 5, 100, 1, NM_SLIDER, "mdi:brightness-6"),
+    SW(ES_NIGHT, "night", "Night mode", "mdi:weather-night"),
+    NUM(ES_NIGHT_BRI, "night_brightness", "Night brightness", "%", 0, 100, 1, NM_SLIDER, "mdi:brightness-4"),
+#endif
+    NUM(ES_SCR_TO, "screen_timeout", "Screen timeout", "s", 0, 3600, 5, NM_BOX, "mdi:timer-off-outline"),
+    SW(ES_SAVER, "screensaver", "Clock screensaver", "mdi:clock-outline"),
+    SEL(ES_DASH, "dashboard", "Dashboard", "mdi:view-dashboard"),
+    SEL(ES_VIEW, "view", "View", "mdi:view-carousel"),
+    NUM(ES_PAGE, "page", "Page", NULL, 1, 1, 1, NM_BOX, "mdi:book-open-page-variant"),   /* max: the pages */
+    TXT(ES_NOTIFY, "notification", "Notification", "mdi:message-alert"),
+#if BSP_HAS_IMU
+    SW(ES_AUTOROT, "auto_rotate", "Auto-rotate", "mdi:screen-rotation"),
+    SW(ES_MOTION, "motion_wake", "Wake on pick-up", "mdi:gesture-tap-hold"),
+#endif
 #if BSP_HAS_SHTC3
     {K_TEMP, ENT_SENSOR, "temperature", "Temperature", "°C", "temperature", SC_MEASUREMENT, 1},
     {K_HUMIDITY, ENT_SENSOR, "humidity", "Humidity", "%", "humidity", SC_MEASUREMENT, 0},
@@ -76,7 +120,7 @@ static const entity_t s_ents[] = {
 #define ENT_COUNT (sizeof(s_ents) / sizeof(s_ents[0]))
 
 /* ---- protobuf writer ---- */
-typedef struct { uint8_t buf[512]; size_t len; } pb_t;
+typedef struct { uint8_t buf[640]; size_t len; } pb_t;
 
 static void pb_varint(pb_t *p, uint32_t v)
 {
@@ -132,6 +176,34 @@ static void make_host(char *out, size_t n)
 {
     snprintf(out, n, "%s", ha_client_board_name());
     for (char *c = out; *c; c++) if (*c == '_') *c = '-';
+}
+
+/* ---- the board's lists and states ---- */
+static esphome_board_cb_t s_board_cb;
+void esphome_api_set_board_cb(esphome_board_cb_t cb) { s_board_cb = cb; }
+static esphome_board_t s_board;      /* last read (API task only) */
+static uint32_t s_listed_hash;       /* of the options the client was given */
+static bool s_listed;
+
+static void board_read(void)
+{
+    memset(&s_board, 0, sizeof(s_board));
+    s_board.cur_dash = s_board.cur_view = -1;
+    if (s_board_cb) s_board_cb(&s_board);
+    if (s_board.ndash > ESPHOME_MAX_OPTIONS) s_board.ndash = ESPHOME_MAX_OPTIONS;
+    if (s_board.nview > ESPHOME_MAX_OPTIONS) s_board.nview = ESPHOME_MAX_OPTIONS;
+}
+
+/* What ListEntities depends on: the options and the page count */
+static uint32_t board_hash(void)
+{
+    uint32_t h = 2166136261u;
+    #define MIX(p, n) for (size_t _i = 0; _i < (n); _i++) h = (h ^ ((const uint8_t *)(p))[_i]) * 16777619u
+    MIX(&s_board.ndash, sizeof(int)); MIX(&s_board.nview, sizeof(int)); MIX(&s_board.npages, sizeof(int));
+    MIX(s_board.dash, s_board.ndash * sizeof(s_board.dash[0]));
+    MIX(s_board.view, s_board.nview * sizeof(s_board.view[0]));
+    #undef MIX
+    return h;
 }
 
 /* ---- connection ---- */
@@ -213,6 +285,9 @@ static bool send_device_info(void)
 
 static bool send_list(void)
 {
+    board_read();
+    s_listed_hash = board_hash();
+    s_listed = true;
     for (size_t i = 0; i < ENT_COUNT; i++) {
         const entity_t *e = &s_ents[i];
         pb_t p = {.len = 0};
@@ -233,6 +308,35 @@ static bool send_list(void)
             pb_str(&p, 5, e->device_class);
             pb_u32(&p, 9, CATEGORY_DIAGNOSTIC);
             type = MSG_LIST_BINARY_SENSOR;
+            break;
+        case ENT_SWITCH:
+            pb_str(&p, 5, e->icon);
+            pb_u32(&p, 8, CATEGORY_CONFIG);
+            type = MSG_LIST_SWITCH;
+            break;
+        case ENT_SELECT: {
+            pb_str(&p, 5, e->icon);
+            int n = e->setting == ES_DASH ? s_board.ndash : s_board.nview;
+            for (int k = 0; k < n; k++)
+                pb_str(&p, 6, e->setting == ES_DASH ? s_board.dash[k] : s_board.view[k]);
+            pb_u32(&p, 8, CATEGORY_CONFIG);
+            type = MSG_LIST_SELECT;
+            break;
+        }
+        case ENT_TEXT_IN:
+            pb_str(&p, 5, e->icon);
+            pb_u32(&p, 9, (uint32_t)e->max);
+            type = MSG_LIST_TEXT;
+            break;
+        case ENT_NUMBER:
+            pb_str(&p, 5, e->icon);
+            pb_float(&p, 6, e->min);
+            pb_float(&p, 7, e->setting == ES_PAGE ? (s_board.npages > 1 ? s_board.npages : 1) : e->max);
+            pb_float(&p, 8, e->step);
+            pb_u32(&p, 10, CATEGORY_CONFIG);
+            pb_str(&p, 11, e->unit);
+            pb_u32(&p, 12, e->mode);
+            type = MSG_LIST_NUMBER;
             break;
         default:
             pb_u32(&p, 7, CATEGORY_DIAGNOSTIC);
@@ -288,6 +392,125 @@ static bool send_states(void)
     return ok;
 }
 
+/* ---- settings ---- */
+static esphome_cmd_cb_t s_cmd_cb;
+void esphome_api_set_cmd_cb(esphome_cmd_cb_t cb) { s_cmd_cb = cb; }
+
+static float s_sent[ES_COUNT];   /* last value sent per setting */
+static char s_sent_notify[256];
+static bool s_sent_has;
+
+static void settings_read(float v[ES_COUNT])
+{
+    ha_local_t L = {0};
+    ha_client_get_local(&L);
+    v[ES_DARK] = L.dark;
+    v[ES_LANDSCAPE] = L.landscape;
+    v[ES_PRES] = L.pres_on;
+    v[ES_PRES_SECS] = L.pres_secs;
+    v[ES_BRIGHTNESS] = L.bri_pct;
+    v[ES_NIGHT] = L.night;
+    v[ES_NIGHT_BRI] = L.night_pct;
+    v[ES_SCR_TO] = L.timeout_s;
+    v[ES_AUTOROT] = L.auto_rot;
+    v[ES_MOTION] = L.motion;
+    v[ES_SAVER] = L.saver;
+    board_read();
+    v[ES_PAGE] = s_board.page + 1;
+    v[ES_DASH] = s_board.cur_dash;
+    v[ES_VIEW] = s_board.cur_view;
+    v[ES_NOTIFY] = 0;   /* compared as text */
+}
+
+/* Send the settings that changed since the last call (all of them when force) */
+static bool send_settings(bool force)
+{
+    float v[ES_COUNT];
+    settings_read(v);
+    for (size_t i = 0; i < ENT_COUNT; i++) {
+        const entity_t *e = &s_ents[i];
+        if (e->kind != ENT_SWITCH && e->kind != ENT_NUMBER && e->kind != ENT_SELECT && e->kind != ENT_TEXT_IN) continue;
+        if (e->kind == ENT_TEXT_IN) {
+            if (!force && s_sent_has && !strcmp(s_board.notify, s_sent_notify)) continue;
+        } else if (!force && s_sent_has && v[e->setting] == s_sent[e->setting]) continue;
+        pb_t p = {.len = 0};
+        pb_fixed32(&p, 1, e->key);
+        if (e->kind == ENT_TEXT_IN) {
+            pb_str(&p, 2, s_board.notify);
+            if (!send_msg(MSG_TEXT_STATE, &p)) return false;
+        } else if (e->kind == ENT_SELECT) {
+            int cur = (int)v[e->setting];
+            const char *opt = cur < 0 ? NULL : e->setting == ES_DASH ? s_board.dash[cur] : s_board.view[cur];
+            pb_str(&p, 2, opt);
+            pb_bool(&p, 3, opt == NULL);
+            if (!send_msg(MSG_SELECT_STATE, &p)) return false;
+        } else if (e->kind == ENT_SWITCH) {
+            pb_bool(&p, 2, v[e->setting] != 0);
+            if (!send_msg(MSG_SWITCH_STATE, &p)) return false;
+        } else {
+            pb_float(&p, 2, v[e->setting]);
+            if (!send_msg(MSG_NUMBER_STATE, &p)) return false;
+        }
+    }
+    memcpy(s_sent, v, sizeof(s_sent));
+    snprintf(s_sent_notify, sizeof(s_sent_notify), "%s", s_board.notify);
+    s_sent_has = true;
+    return true;
+}
+
+/* A switch or number command: fields 1 = key (fixed32), 2 = state (bool varint or float) */
+static void command(uint32_t type, const uint8_t *d, size_t n)
+{
+    uint32_t key = 0;
+    float val = 0;
+    bool have_key = false;
+    char text[256] = "";
+    size_t i = 0;
+    while (i < n) {
+        uint32_t tag = 0;
+        for (int sh = 0; i < n; sh += 7) { uint8_t b = d[i++]; tag |= (uint32_t)(b & 0x7f) << sh; if (!(b & 0x80)) break; }
+        uint32_t field = tag >> 3, wire = tag & 7;
+        if (wire == 5 && i + 4 <= n) {
+            uint32_t u = d[i] | d[i + 1] << 8 | d[i + 2] << 16 | (uint32_t)d[i + 3] << 24;
+            i += 4;
+            if (field == 1) { key = u; have_key = true; }
+            else if (field == 2) memcpy(&val, &u, 4);
+        } else if (wire == 0) {
+            uint32_t u = 0;
+            for (int sh = 0; i < n; sh += 7) { uint8_t b = d[i++]; u |= (uint32_t)(b & 0x7f) << sh; if (!(b & 0x80)) break; }
+            if (field == 2) val = u ? 1 : 0;
+        } else if (wire == 2) {
+            uint32_t len = 0;
+            for (int sh = 0; i < n; sh += 7) { uint8_t b = d[i++]; len |= (uint32_t)(b & 0x7f) << sh; if (!(b & 0x80)) break; }
+            if (len > n - i) return;
+            if (field == 2) { size_t c = len < sizeof(text) - 1 ? len : sizeof(text) - 1; memcpy(text, d + i, c); text[c] = 0; }
+            i += len;
+        } else {
+            return;   /* nothing else in these messages */
+        }
+    }
+    for (size_t k = 0; have_key && k < ENT_COUNT; k++) {
+        const entity_t *e = &s_ents[k];
+        if (e->key != key) continue;
+        uint8_t want = type == MSG_SWITCH_CMD ? ENT_SWITCH : type == MSG_NUMBER_CMD ? ENT_NUMBER :
+                       type == MSG_SELECT_CMD ? ENT_SELECT : ENT_TEXT_IN;
+        if (e->kind != want) return;
+        if (e->kind == ENT_NUMBER && val < e->min) val = e->min;
+        if (e->kind == ENT_NUMBER && e->setting != ES_PAGE && val > e->max) val = e->max;
+        if (e->kind == ENT_SELECT) {     /* the option's index, from the lists the client was given */
+            board_read();
+            int n = e->setting == ES_DASH ? s_board.ndash : s_board.nview;
+            val = -1;
+            for (int k = 0; k < n && val < 0; k++)
+                if (!strcmp(text, e->setting == ES_DASH ? s_board.dash[k] : s_board.view[k])) val = k;
+            if (val < 0) { ESP_LOGW(TAG, "%s: no option '%s'", e->object_id, text); return; }
+        }
+        ESP_LOGI(TAG, "command %s = %g '%s'", e->object_id, val, text);
+        if (s_cmd_cb) s_cmd_cb((esphome_setting_t)e->setting, val, text);
+        return;
+    }
+}
+
 /* Handle one message; false closes the connection */
 static bool handle(uint32_t type)
 {
@@ -301,7 +524,7 @@ static bool handle(uint32_t type)
     case MSG_LIST_REQ:       return send_list();
     case MSG_SUBSCRIBE_STATES:
         s_subscribed = true;
-        return send_states();
+        return send_states() && send_settings(true);
     case MSG_PING_REQ:       return send_msg(MSG_PING_RESP, NULL);
     case MSG_PING_RESP:      return true;
     case MSG_DISCONNECT_REQ:
@@ -324,11 +547,18 @@ static bool read_frame(void)
         return false;
     }
     if (!recv_varint(&len) || !recv_varint(&type)) return false;
-    uint8_t skip[64];
-    while (len) {        /* the requests we act on carry nothing we need */
+    uint8_t body[300];   /* a notification text and its framing */
+    size_t got = 0;
+    while (len) {        /* only commands carry fields we read; they are small */
+        uint8_t skip[64];
         size_t n = len < sizeof(skip) ? len : sizeof(skip);
         if (!recv_all(skip, n)) return false;
+        if (got + n <= sizeof(body)) { memcpy(body + got, skip, n); got += n; }
         len -= n;
+    }
+    if (type == MSG_SWITCH_CMD || type == MSG_NUMBER_CMD || type == MSG_SELECT_CMD || type == MSG_TEXT_CMD) {
+        command(type, body, got);
+        return true;     /* the new state follows from the settings poll */
     }
     return handle(type);
 }
@@ -338,6 +568,8 @@ static void client_close(void)
     if (s_client >= 0) close(s_client);
     s_client = -1;
     s_subscribed = false;
+    s_sent_has = false;
+    s_listed = false;
 }
 
 static void mdns_refresh(void)
@@ -414,6 +646,11 @@ static void api_task(void *arg)
             client_close();
         }
         int64_t now = esp_timer_get_time() / 1000;
+        if (s_subscribed && !send_settings(false)) client_close();   /* changes from the board or HA */
+        if (s_client >= 0 && s_listed && board_hash() != s_listed_hash) {
+            ESP_LOGI(TAG, "dashboards, views or pages changed: reconnect to list them again");
+            client_close();              /* HA reconnects and asks for the entities again */
+        }
         if (now - pushed >= STATE_PUSH_MS) {
             pushed = now;
             mdns_refresh();
@@ -433,5 +670,5 @@ void esphome_api_start(void)
     snprintf(s_mac_str, sizeof(s_mac_str), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     make_host(s_host, sizeof(s_host));
     mdns_announce();
-    xTaskCreate(api_task, "esphome_api", 4096, NULL, 4, NULL);
+    xTaskCreate(api_task, "esphome_api", 6144, NULL, 4, NULL);
 }

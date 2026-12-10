@@ -550,6 +550,7 @@ static bool s_name_push;                /* portal saved a name: write it to the 
 static bool s_mkhelp;                   /* portal saved: create the missing helpers once */
 static ha_local_cb_t s_local_cb;
 void ha_client_set_local_cb(ha_local_cb_t cb) { s_local_cb = cb; }
+void ha_client_get_local(ha_local_t *out) { if (s_local_cb) s_local_cb(out); }
 static volatile bool s_name_changed;    /* live event: the name entity changed */
 static struct {
     char theme[80], land[80], pres[80], pres_int[80], bri[80], dash[80], view[80], page[80];
