@@ -61,6 +61,7 @@ enum {
     MSG_LIST_NUMBER = 49, MSG_NUMBER_STATE = 50, MSG_NUMBER_CMD = 51,
     MSG_LIST_SELECT = 52, MSG_SELECT_STATE = 53, MSG_SELECT_CMD = 54,
     MSG_LIST_TEXT = 97, MSG_TEXT_STATE = 98, MSG_TEXT_CMD = 99,
+    MSG_LIST_UPDATE = 116, MSG_UPDATE_STATE = 117, MSG_UPDATE_CMD = 118,
     MSG_SUBSCRIBE_HA_STATES = 38, MSG_SUBSCRIBE_HA_STATE = 39, MSG_HA_STATE = 40,
 };
 enum { ENT_SENSOR, ENT_BINARY, ENT_TEXT, ENT_SWITCH, ENT_NUMBER, ENT_SELECT, ENT_TEXT_IN };
@@ -81,6 +82,8 @@ typedef struct {
     const char *icon;
 } entity_t;
 
+#define K_UPDATE 90
+enum { UPDATE_CMD_UPDATE = 1, UPDATE_CMD_CHECK = 2 };
 enum { K_RSSI = 1, K_HEAP, K_UPTIME, K_FIRMWARE, K_BATTERY, K_USB, K_TEMP, K_HUMIDITY };
 #define K_SETTING(s) (100 + (s))   /* setting entities: key = 100 + esphome_setting_t */
 #define SW(s, id, nm, ic) {K_SETTING(s), ENT_SWITCH, id, nm, NULL, NULL, SC_NONE, 0, s, 0, 0, 0, 0, ic}
@@ -329,6 +332,42 @@ static bool send_device_info(void)
     return send_msg(MSG_DEVICE_INFO_RESP, &p);
 }
 
+/* ---- firmware update entity ---- */
+static esphome_update_cb_t s_upd_read;
+static esphome_update_cmd_cb_t s_upd_cmd;
+void esphome_api_set_update_cb(esphome_update_cb_t read, esphome_update_cmd_cb_t cmd) { s_upd_read = read; s_upd_cmd = cmd; }
+static esphome_update_t s_upd_sent;
+static bool s_upd_has;
+
+/* Send the update state when it changed (always when force) */
+static bool send_update(bool force)
+{
+    if (!s_upd_read) return true;
+    esphome_update_t u;
+    memset(&u, 0, sizeof u);   /* padding too: compared with memcmp */
+    u.pct = -1;
+    s_upd_read(&u);
+    if (!force && s_upd_has && !memcmp(&u, &s_upd_sent, sizeof u)) return true;
+    pb_t p = {.len = 0};
+    pb_fixed32(&p, 1, K_UPDATE);
+    pb_bool(&p, 3, u.in_progress);
+    pb_bool(&p, 4, u.in_progress && u.pct >= 0);
+    if (u.in_progress && u.pct >= 0) pb_float(&p, 5, (float)u.pct);
+    pb_str(&p, 6, u.current);
+    pb_str(&p, 7, u.latest[0] ? u.latest : u.current);
+    pb_str(&p, 8, "ha-screen");
+    pb_str(&p, 9, u.summary);
+    if (u.latest[0]) {
+        char url[96];
+        snprintf(url, sizeof url, "https://github.com/resamsel/ha-screen/releases/tag/%s", u.latest);
+        pb_str(&p, 10, url);
+    }
+    if (!send_msg(MSG_UPDATE_STATE, &p)) return false;
+    s_upd_sent = u;
+    s_upd_has = true;
+    return true;
+}
+
 static bool send_list(void)
 {
     board_read();
@@ -390,6 +429,15 @@ static bool send_list(void)
             break;
         }
         if (!send_msg(type, &p)) return false;
+    }
+    if (s_upd_read) {      /* the firmware update entity */
+        pb_t p = {.len = 0};
+        pb_str(&p, 1, "firmware_update");
+        pb_fixed32(&p, 2, K_UPDATE);
+        pb_str(&p, 3, "Firmware");
+        pb_u32(&p, 7, CATEGORY_CONFIG);
+        pb_str(&p, 8, "firmware");
+        if (!send_msg(MSG_LIST_UPDATE, &p)) return false;
     }
     return send_msg(MSG_LIST_DONE, NULL);
 }
@@ -715,7 +763,7 @@ static bool handle(uint32_t type)
     case MSG_LIST_REQ:       return send_list();
     case MSG_SUBSCRIBE_STATES:
         s_subscribed = true;
-        return send_states() && send_settings(true);
+        return send_states() && send_settings(true) && send_update(true);
     case MSG_PING_REQ:       return send_msg(MSG_PING_RESP, NULL);
     case MSG_SUBSCRIBE_HA_STATES: return ha_subscribe();
     case MSG_PING_RESP:      return true;
@@ -732,6 +780,21 @@ static bool handle(uint32_t type)
 /* A decoded message: commands carry fields we read, the rest only their type */
 static bool dispatch(uint32_t type, const uint8_t *body, size_t len)
 {
+    if (type == MSG_UPDATE_CMD) {     /* 1 = key (fixed32), 2 = command */
+        uint32_t key = 0, cmd = 0;
+        for (size_t i = 0; i < len;) {
+            uint8_t tag = body[i++];
+            if (tag == (1 << 3 | 5) && i + 4 <= len) { key = body[i] | body[i + 1] << 8 | body[i + 2] << 16 | (uint32_t)body[i + 3] << 24; i += 4; }
+            else if ((tag & 7) == 0) {
+                uint32_t u = 0;
+                for (int sh = 0; i < len; sh += 7) { uint8_t b = body[i++]; u |= (uint32_t)(b & 0x7f) << sh; if (!(b & 0x80)) break; }
+                if (tag >> 3 == 2) cmd = u;
+            } else break;
+        }
+        ESP_LOGI(TAG, "update command %u", (unsigned)cmd);
+        if (key == K_UPDATE && s_upd_cmd && (cmd == UPDATE_CMD_UPDATE || cmd == UPDATE_CMD_CHECK)) s_upd_cmd(cmd == UPDATE_CMD_UPDATE);
+        return true;
+    }
     if (type == MSG_SWITCH_CMD || type == MSG_NUMBER_CMD || type == MSG_SELECT_CMD || type == MSG_TEXT_CMD) {
         command(type, body, len);
         return true;     /* the new state follows from the settings poll */
@@ -916,7 +979,7 @@ static void api_task(void *arg)
             ESP_LOGI(TAG, "entities changed: reconnect so HA subscribes to the new list");
             client_close();
         }
-        if (s_subscribed && !send_settings(false)) client_close();   /* changes from the board or HA */
+        if (s_subscribed && (!send_settings(false) || !send_update(false))) client_close();   /* changes from the board or HA */
         if (s_client >= 0 && s_listed && board_hash() != s_listed_hash) {
             ESP_LOGI(TAG, "dashboards, views or pages changed: reconnect to list them again");
             client_close();              /* HA reconnects and asks for the entities again */
