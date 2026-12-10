@@ -4,6 +4,7 @@ dependencies:
   espressif/esp_lcd_touch: "^1.1.2"
   espressif/esp_lvgl_port: "^2.5.0"
   espressif/button: "^4.1.0"
+  espressif/mdns: "^1.4.0"   # ESPHome API discovery (_esphomelib._tcp)
   espressif/esp_websocket_client: "^1.2.3"  # ThingPulse ePulse Feather + 3.5" FeatherWing only
   espressif/esp_lcd_touch_ft5x06:   # ThingPulse; AMOLED 1.8 V1 (FT3168)
     version: "^1.0.7"

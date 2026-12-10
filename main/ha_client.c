@@ -53,6 +53,7 @@ static void add_error(const char *fmt, ...);
 #include "provision.h"
 #include "notify.h"
 #include "imu.h"
+#include "esphome_api.h"
 #include "curve.h"
 
 static const char *TAG = "ha";
@@ -265,6 +266,7 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         ESP_LOGI(TAG, "internal heap free %u, largest %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         ESP_LOGI(TAG, "Wi-Fi up, IP " IPSTR, IP2STR(&e->ip_info.ip));
         s_wifi_ever = true;
+        esphome_api_start();              /* first IP only: ESPHome API + mDNS (issue #77) */
         xEventGroupSetBits(s_events, WIFI_UP_BIT | WAKE_BIT);
     }
 }
@@ -624,6 +626,7 @@ static bool board_set(const char *name)
 }
 
 const char *ha_client_board_id(void) { return s_board_id; }
+const char *ha_client_board_name(void) { return s_board[0] ? s_board : s_board_id; }
 
 static void board_init(void)
 {
