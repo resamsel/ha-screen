@@ -5896,6 +5896,7 @@ static esp_err_t app_lvgl_init(void)
         },
         .flags = {
             .buff_dma = true,
+            .sw_rotate = BSP_EPAPER,   /* the e-paper driver can't swap or mirror: LVGL turns the picture */
 #if LVGL_VERSION_MAJOR >= 9
             .swap_bytes = true,
 #endif
