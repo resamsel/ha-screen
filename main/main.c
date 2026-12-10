@@ -19,6 +19,7 @@
 #include "bsp_i2c.h"
 #include "bsp_spi.h"
 #include "ha_client.h"
+#include "esphome_api.h"
 #include "provision.h"
 #include "icons.h"
 #include "touchfx.h"
@@ -168,6 +169,8 @@ static void ha_setup(const char *name_entity, const char *name);
 static void portal_shown(const char *ap);
 static volatile bool s_in_portal;   /* the setup portal is running */
 static void local_settings(ha_local_t *o);
+static void esphome_cmd(esphome_setting_t setting, float value, const char *text);
+static void esphome_board(esphome_board_t *o);
 static bool s_busy = false;
 static bool s_pres_on = false;        /* presentation mode (see "Presentation mode") */
 static uint16_t s_pres_secs = 10;   /* a refresh or view change is on its way */
@@ -452,6 +455,8 @@ void app_main(void)
     ha_client_set_error_cb(ha_errors);
     ha_client_set_setup_cb(ha_setup);
     ha_client_set_local_cb(local_settings);
+    esphome_api_set_cmd_cb(esphome_cmd);
+    esphome_api_set_board_cb(esphome_board);
     ha_client_set_landscape_cb(ha_landscape_changed);
     ha_client_set_pres_cb(ha_pres_changed);
     ha_client_set_night_cb(ha_night_changed);
@@ -6508,4 +6513,117 @@ static void test_tap(int x, int y)
         return;
     }
     value_tap((lv_point_t){ x, y });
+}
+
+/* ---- Settings changed from HA's ESPHome entities (issue #77 step 2) ----
+ * Applied like the board's own controls: NVS, the HA helper (so the two agree), the screen. */
+typedef struct { esphome_setting_t setting; float value; char text[]; } esphome_cmd_t;
+
+static void esphome_apply(void *arg)   /* LVGL task */
+{
+    esphome_cmd_t *c = arg;
+    bool on = c->value != 0;
+    int v = (int)(c->value + 0.5f);
+    switch (c->setting) {
+    case ES_DARK:
+        if (on == s_light) theme_set(!on);
+        break;
+    case ES_LANDSCAPE:
+        if (on == s_landscape) break;
+        s_orient_pending = true;
+        ha_client_set_landscape(on);
+        orient_apply((void *)(intptr_t)on);
+        break;
+    case ES_PRES:
+    case ES_PRES_SECS:
+        if (c->setting == ES_PRES) s_pres_on = on;
+        else s_pres_secs = (uint16_t)LV_MAX(1, v);
+        pres_touch();
+        cfg_update();
+        pres_changed();
+        break;
+    case ES_BRIGHTNESS:
+        s_boot_bri = (uint8_t)LV_MIN(100, LV_MAX(5, v));   /* never dark, as on the board */
+        ui_save_u8("bri", s_boot_bri);
+        s_bri_pending = true;
+        ha_client_set_brightness(s_bri_min + s_boot_bri * (s_bri_max - s_bri_min) / 100.0f);
+        screen_apply();
+        cfg_update();
+        break;
+    case ES_NIGHT: s_night = on; night_changed(); break;
+    case ES_NIGHT_BRI: s_night_pct = (uint8_t)LV_MIN(100, LV_MAX(0, v)); night_changed(); break;
+    case ES_SCR_TO: s_timeout_s = (uint16_t)LV_MIN(3600, LV_MAX(0, v)); night_changed(); break;
+    case ES_AUTOROT:
+        if (!BSP_HAS_IMU) break;
+        s_auto_rot = on;
+        orient_save();
+        s_autorot_pending = true;
+        ha_client_set_auto_rotate(on);
+        cfg_update();
+        break;
+    case ES_MOTION:
+        if (!BSP_HAS_IMU) break;
+        s_motion_wake = on;
+        orient_save();
+        s_motion_pending = true;
+        ha_client_set_motion_wake(on);
+        screen_apply();
+        cfg_update();
+        break;
+    case ES_PAGE:
+        show_page(v - 1);
+        break;
+    case ES_DASH: dash_select(v); break;
+    case ES_VIEW: view_select(v); break;
+    case ES_NOTIFY:
+        if (c->text[0]) {
+            char *t = strdup(c->text);
+            if (t) notify_show(t);       /* frees t */
+        } else notify_dismiss();
+        break;
+    case ES_SAVER:
+        s_saver = on;
+        orient_save();
+        s_saver_pending = true;
+        ha_client_set_screensaver(on);
+        screen_apply();
+        cfg_update();
+        break;
+    default:
+        break;
+    }
+    free(c);
+}
+
+/* ESPHome API task: hand the change to the LVGL task */
+static void esphome_cmd(esphome_setting_t setting, float value, const char *text)
+{
+    size_t n = strlen(text ? text : "") + 1;
+    esphome_cmd_t *c = malloc(sizeof(*c) + n);
+    if (!c) return;
+    c->setting = setting;
+    c->value = value;
+    memcpy(c->text, text ? text : "", n);
+    if (lvgl_port_lock(0)) {
+        lv_async_call(esphome_apply, c);
+        lvgl_port_unlock();
+    } else free(c);
+}
+
+/* ESPHome API task: the dashboards, views, page and notification for HA's entities */
+static void esphome_board(esphome_board_t *o)
+{
+    if (!lvgl_port_lock(0)) return;
+    o->ndash = LV_MIN(s_ndash, ESPHOME_MAX_OPTIONS);
+    o->nview = LV_MIN(s_nviews, ESPHOME_MAX_OPTIONS);
+    o->cur_dash = s_cur_dash < o->ndash ? s_cur_dash : -1;
+    o->cur_view = s_cur_view < o->nview ? s_cur_view : -1;
+    for (int i = 0; i < o->ndash; i++) snprintf(o->dash[i], sizeof(o->dash[i]), "%s", s_dashes[i].title);
+    for (int i = 0; i < o->nview; i++) snprintf(o->view[i], sizeof(o->view[i]), "%s", s_views[i].title);
+    o->npages = PAGE_COUNT;
+    o->page = s_page;
+    o->notify[0] = 0;
+    if (s_notify && s_notify_lbl && !lv_obj_has_flag(s_notify, LV_OBJ_FLAG_HIDDEN))
+        snprintf(o->notify, sizeof(o->notify), "%s", lv_label_get_text(s_notify_lbl));
+    lvgl_port_unlock();
 }
