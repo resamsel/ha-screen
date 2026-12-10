@@ -21,6 +21,8 @@
 #include "esp_heap_caps.h"
 #include "esp_app_desc.h"
 #include "mdns.h"
+#include "cJSON.h"
+#include "freertos/semphr.h"
 #include "mbedtls/platform_util.h"
 #include "bsp_board.h"
 #if BSP_HAS_BATTERY
@@ -59,6 +61,7 @@ enum {
     MSG_LIST_NUMBER = 49, MSG_NUMBER_STATE = 50, MSG_NUMBER_CMD = 51,
     MSG_LIST_SELECT = 52, MSG_SELECT_STATE = 53, MSG_SELECT_CMD = 54,
     MSG_LIST_TEXT = 97, MSG_TEXT_STATE = 98, MSG_TEXT_CMD = 99,
+    MSG_SUBSCRIBE_HA_STATES = 38, MSG_SUBSCRIBE_HA_STATE = 39, MSG_HA_STATE = 40,
 };
 enum { ENT_SENSOR, ENT_BINARY, ENT_TEXT, ENT_SWITCH, ENT_NUMBER, ENT_SELECT, ENT_TEXT_IN };
 enum { NM_BOX = 1, NM_SLIDER = 2 };
@@ -554,6 +557,151 @@ static void command(uint32_t type, const uint8_t *d, size_t n)
     }
 }
 
+/* ---- HA states (step 4) ---- */
+static SemaphoreHandle_t s_ha_lock;
+static char (*s_ha_ids)[64];          /* the entities the HA task wants (heap) */
+static int s_ha_n;
+static uint32_t s_ha_hash;            /* of that list */
+static volatile bool s_ha_sub;        /* HA subscribed to the list with hash s_ha_sent_hash */
+static uint32_t s_ha_sent_hash;
+static bool s_ha_asked;               /* this client asked for HA states (maybe before the list existed) */
+static esphome_ha_state_cb_t s_ha_state_cb;
+static esphome_ha_live_cb_t s_ha_live_cb;
+static cJSON *s_ha_pend;              /* states not yet handed over: {"event":{"c":{id:{"+":...}}}} */
+static int s_ha_pend_n;
+static int64_t s_ha_pend_at;
+
+void esphome_api_set_ha_state_cb(esphome_ha_state_cb_t states, esphome_ha_live_cb_t live)
+{
+    s_ha_state_cb = states;
+    s_ha_live_cb = live;
+}
+
+bool esphome_api_ha_live(void) { return s_ha_sub; }
+
+void esphome_api_set_ha_entities(const char *const *ids, int n)
+{
+    if (!s_ha_lock) return;               /* not started */
+    uint32_t h = 2166136261u;
+    for (int k = 0; k < n; k++)
+        for (const char *c = ids[k]; ; c++) { h = (h ^ (uint8_t)*c) * 16777619u; if (!*c) break; }
+    xSemaphoreTake(s_ha_lock, portMAX_DELAY);
+    if (h != s_ha_hash || n != s_ha_n) {
+        char (*a)[64] = n ? malloc(n * sizeof(*a)) : NULL;
+        if (n && !a) { xSemaphoreGive(s_ha_lock); return; }
+        for (int k = 0; k < n; k++) snprintf(a[k], sizeof(a[k]), "%s", ids[k]);
+        free(s_ha_ids);
+        s_ha_ids = a;
+        s_ha_n = n;
+        s_ha_hash = h;
+    }
+    xSemaphoreGive(s_ha_lock);
+}
+
+static void ha_live_set(bool on)
+{
+    if (s_ha_sub == on) return;
+    s_ha_sub = on;
+    ESP_LOGI(TAG, "HA states %s", on ? "subscribed" : "ended");
+    if (s_ha_live_cb) s_ha_live_cb();
+}
+
+/* The attributes the display reads (live.c), per domain; the state always */
+static const char *const *domain_attrs(const char *id)
+{
+    static const char *const any[] = {"friendly_name", "unit_of_measurement", "icon", NULL};
+    static const char *const weather[] = {"friendly_name", "temperature", "humidity", "temperature_unit", NULL};
+    static const char *const number[] = {"friendly_name", "unit_of_measurement", "min", "max", NULL};
+    static const char *const climate[] = {"friendly_name", "current_temperature", "temperature", "min_temp", "max_temp",
+                                          "target_temp_step", "hvac_action", NULL};
+    static const char *const media[] = {"friendly_name", "media_title", "media_artist", NULL};
+    static const char *const light[] = {"friendly_name", "brightness", NULL};
+    static const char *const helper[] = {NULL};   /* the board's own helpers: the state is enough */
+    if (!strncmp(id, "weather.", 8)) return weather;
+    if (!strncmp(id, "input_number.", 13)) return number;
+    if (!strncmp(id, "climate.", 8)) return climate;
+    if (!strncmp(id, "media_player.", 13)) return media;
+    if (!strncmp(id, "light.", 6)) return light;
+    if (!strncmp(id, "input_text.", 11) || !strncmp(id, "input_boolean.", 14)) return helper;
+    return any;
+}
+
+static bool send_ha_sub(const char *id, const char *attr)
+{
+    pb_t p = {.len = 0};
+    pb_str(&p, 1, id);
+    pb_str(&p, 2, attr);
+    return send_msg(MSG_SUBSCRIBE_HA_STATE, &p);
+}
+
+/* HA asked which states we want: every entity's state and its domain's attributes */
+static bool ha_subscribe(void)
+{
+    bool ok = true;
+    int n = 0;
+    xSemaphoreTake(s_ha_lock, portMAX_DELAY);
+    for (int k = 0; ok && k < s_ha_n; k++) {
+        ok &= send_ha_sub(s_ha_ids[k], NULL);
+        for (const char *const *a = domain_attrs(s_ha_ids[k]); ok && *a; a++) ok &= send_ha_sub(s_ha_ids[k], *a);
+        n++;
+    }
+    s_ha_sent_hash = s_ha_hash;
+    s_ha_asked = true;
+    xSemaphoreGive(s_ha_lock);
+    ESP_LOGI(TAG, "asked HA for %d entities' states", n);
+    ha_live_set(ok && n > 0);
+    return ok;
+}
+
+static void ha_flush(void)
+{
+    if (!s_ha_pend) return;
+    char *json = cJSON_PrintUnformatted(s_ha_pend);
+    cJSON_Delete(s_ha_pend);
+    s_ha_pend = NULL;
+    s_ha_pend_n = 0;
+    if (json && s_ha_state_cb) s_ha_state_cb(json);   /* the callee frees it */
+    else free(json);
+}
+
+/* HomeAssistantStateResponse: entity_id = 1, state = 2, attribute = 3 */
+static void ha_state(const uint8_t *d, size_t n)
+{
+    char f[4][256] = {"", "", "", ""};
+    for (size_t i = 0; i < n; ) {
+        uint32_t tag = 0, len = 0;
+        for (int sh = 0; i < n; sh += 7) { uint8_t b = d[i++]; tag |= (uint32_t)(b & 0x7f) << sh; if (!(b & 0x80)) break; }
+        if ((tag & 7) != 2) return;
+        for (int sh = 0; i < n; sh += 7) { uint8_t b = d[i++]; len |= (uint32_t)(b & 0x7f) << sh; if (!(b & 0x80)) break; }
+        if (len > n - i) return;
+        uint32_t fld = tag >> 3;
+        if (fld >= 1 && fld <= 3) { size_t c = len < 255 ? len : 255; memcpy(f[fld], d + i, c); f[fld][c] = 0; }
+        i += len;
+    }
+    if (!f[1][0]) return;
+    if (!s_ha_pend) {
+        s_ha_pend = cJSON_CreateObject();
+        cJSON *ev = cJSON_AddObjectToObject(s_ha_pend, "event");
+        if (!ev || !cJSON_AddObjectToObject(ev, "c")) { cJSON_Delete(s_ha_pend); s_ha_pend = NULL; return; }
+        s_ha_pend_at = esp_timer_get_time() / 1000;
+    }
+    cJSON *c = cJSON_GetObjectItem(cJSON_GetObjectItem(s_ha_pend, "event"), "c");
+    cJSON *e = cJSON_GetObjectItemCaseSensitive(c, f[1]);
+    if (!e) e = cJSON_AddObjectToObject(c, f[1]);
+    cJSON *plus = e ? cJSON_GetObjectItem(e, "+") : NULL;
+    if (e && !plus) plus = cJSON_AddObjectToObject(e, "+");
+    if (!plus) return;
+    if (!f[3][0]) {
+        cJSON_DeleteItemFromObject(plus, "s");
+        cJSON_AddStringToObject(plus, "s", f[2]);
+    } else {
+        cJSON *a = cJSON_GetObjectItem(plus, "a");
+        if (!a) a = cJSON_AddObjectToObject(plus, "a");
+        if (a) { cJSON_DeleteItemFromObjectCaseSensitive(a, f[3]); cJSON_AddStringToObject(a, f[3], f[2]); }
+    }
+    if (++s_ha_pend_n >= 24) ha_flush();
+}
+
 /* Handle one message; false closes the connection */
 static bool handle(uint32_t type)
 {
@@ -569,6 +717,7 @@ static bool handle(uint32_t type)
         s_subscribed = true;
         return send_states() && send_settings(true);
     case MSG_PING_REQ:       return send_msg(MSG_PING_RESP, NULL);
+    case MSG_SUBSCRIBE_HA_STATES: return ha_subscribe();
     case MSG_PING_RESP:      return true;
     case MSG_DISCONNECT_REQ:
         send_msg(MSG_DISCONNECT_RESP, NULL);
@@ -587,6 +736,7 @@ static bool dispatch(uint32_t type, const uint8_t *body, size_t len)
         command(type, body, len);
         return true;     /* the new state follows from the settings poll */
     }
+    if (type == MSG_HA_STATE) { ha_state(body, len); return true; }
     return handle(type);
 }
 
@@ -595,7 +745,7 @@ static bool read_plain(void)
 {
     uint32_t len, type;
     if (!recv_varint(&len) || !recv_varint(&type)) return false;
-    uint8_t body[300];   /* a notification text and its framing */
+    uint8_t body[600];   /* a notification text, or an HA state (id, state up to 255, attribute) */
     size_t got = 0;
     while (len) {
         uint8_t skip[64];
@@ -678,6 +828,9 @@ static void client_close(void)
     s_sent_has = false;
     s_listed = false;
     s_cstate = CS_HELLO;
+    ha_flush();
+    ha_live_set(false);
+    s_ha_asked = false;
     mbedtls_platform_zeroize(&s_tx, sizeof(s_tx));
     mbedtls_platform_zeroize(&s_rx, sizeof(s_rx));
 }
@@ -736,7 +889,7 @@ static void api_task(void *arg)
         FD_SET(srv, &rd);
         int maxfd = srv;
         if (s_client >= 0) { FD_SET(s_client, &rd); if (s_client > maxfd) maxfd = s_client; }
-        struct timeval tv = {.tv_sec = 1};
+        struct timeval tv = {.tv_sec = s_ha_pend ? 0 : 1, .tv_usec = s_ha_pend ? 100000 : 0};
         int n = select(maxfd + 1, &rd, NULL, NULL, &tv);
         if (n > 0 && FD_ISSET(srv, &rd)) {
             int c = accept(srv, NULL, NULL);
@@ -758,6 +911,11 @@ static void api_task(void *arg)
             client_close();
         }
         int64_t now = esp_timer_get_time() / 1000;
+        if (s_ha_pend && now - s_ha_pend_at >= 100) ha_flush();     /* a burst: hand it over in one go */
+        if (s_ha_asked && s_ha_hash != s_ha_sent_hash) {
+            ESP_LOGI(TAG, "entities changed: reconnect so HA subscribes to the new list");
+            client_close();
+        }
         if (s_subscribed && !send_settings(false)) client_close();   /* changes from the board or HA */
         if (s_client >= 0 && s_listed && board_hash() != s_listed_hash) {
             ESP_LOGI(TAG, "dashboards, views or pages changed: reconnect to list them again");
@@ -781,6 +939,7 @@ void esphome_api_start(void)
     snprintf(s_mac_txt, sizeof(s_mac_txt), "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     snprintf(s_mac_str, sizeof(s_mac_str), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     make_host(s_host, sizeof(s_host));
+    s_ha_lock = xSemaphoreCreateMutex();
     s_noise = prov_api_key(s_psk);
     ESP_LOGI(TAG, "API %s", s_noise ? "encrypted (Noise)" : "plaintext (no key set)");
     mdns_announce();

@@ -2860,6 +2860,11 @@ static live_t *s_live;
 static QueueHandle_t s_live_q;
 static volatile bool s_live_lost;      /* an event was dropped: resync over HTTP */
 static int s_lp_on = -1, s_lp_secs;    /* presentation entities, as last received */
+/* Issue #77 step 4: while HA's ESPHome integration is connected and subscribed to the states
+ * the board asks for, those states feed s_live instead of the websocket (no TLS session
+ * for it, so the HTTP client stays open). The websocket is the fallback. */
+static bool s_api_mode;                /* s_live is fed by the ESPHome API */
+static uint32_t s_api_ids_hash;        /* of the entity list s_live was built for */
 
 /* websocket task: queue the message for the HA task */
 static void live_event(char *msg, void *arg)
@@ -2869,8 +2874,21 @@ static void live_event(char *msg, void *arg)
     xEventGroupSetBits(s_events, LIVE_BIT);
 }
 
+/* ESPHome API task: HA states as a subscribe_entities-style event, for live_apply */
+static void api_states(char *json)
+{
+    live_event(json, NULL);
+}
+
+/* ESPHome API task: HA's state subscription came or went: the HA task switches sources */
+static void api_live_changed(void)
+{
+    if (s_events) xEventGroupSetBits(s_events, WAKE_BIT);
+}
+
 static void live_stop(void)
 {
+    if (s_api_mode) return;               /* API states keep coming during HTTP rounds: keep them */
     if (s_lws) {
         dash_ws_close(s_lws);             /* no more events after this */
         s_lws = NULL;
@@ -2889,11 +2907,11 @@ static bool live_kind(layout_kind_t k)
            k == LAYOUT_BUTTONS || k == LAYOUT_WEATHER || k == LAYOUT_THERMOSTAT || k == LAYOUT_MEDIA || k == LAYOUT_LIGHT || k == LAYOUT_TODO || k == LAYOUT_ALARM;
 }
 
-static bool live_start(void)
+#define LIVE_MAX_IDS (LAYOUT_MAX_PAGES * LAYOUT_MAX_ROWS + 1 + H_COUNT + LAYOUT_MAX_CONDS)   /* + name, board helpers, conditions */
+
+/* The entities live updates follow: the name helper, the board's helpers, the cards, the conditions */
+static int live_ids(const char **ids)
 {
-    if (s_lws) return true;
-    if (!s_live_q && !(s_live_q = xQueueCreate(16, sizeof(char *)))) return false;
-    static const char *ids[LAYOUT_MAX_PAGES * LAYOUT_MAX_ROWS + 1 + H_COUNT + LAYOUT_MAX_CONDS];   /* + name, board helpers, conditions */
     int n = 0;
     ids[n++] = s_name_ent;
     if (s_board[0]) {
@@ -2927,6 +2945,37 @@ static bool live_start(void)
         bool dup = !e[0];
         for (int j = 0; j < n && !dup; j++) dup = !strcmp(ids[j], e);
         if (!dup) ids[n++] = e;
+    }
+    return n;
+}
+
+static uint32_t ids_hash(const char *const *ids, int n)
+{
+    uint32_t h = 2166136261u;
+    for (int k = 0; k < n; k++)
+        for (const char *c = ids[k]; ; c++) { h = (h ^ (uint8_t)*c) * 16777619u; if (!*c) break; }
+    return h;
+}
+
+static bool live_start(void)
+{
+    if (s_lws) return true;
+    if (!s_live_q && !(s_live_q = xQueueCreate(16, sizeof(char *)))) return false;
+    static const char *ids[LIVE_MAX_IDS];
+    int n = live_ids(ids);
+    esphome_api_set_ha_entities(ids, n);  /* what HA's ESPHome integration is asked for */
+    if (esphome_api_ha_live()) {          /* states over the API: just the cache */
+        uint32_t h = ids_hash(ids, n);
+        if (!s_api_mode || !s_live || h != s_api_ids_hash) {
+            s_api_mode = false;
+            live_stop();                  /* a new list: the API reconnects and sends every state again */
+            s_live = live_new(ids, n);
+            if (!s_live) return false;
+            s_api_ids_hash = h;
+            s_api_mode = true;
+            ESP_LOGI(TAG, "live: %d entities over the ESPHome API", n);
+        }
+        return true;
     }
     s_live = live_new(ids, n);
     char *req = malloc(64 + n * 84);
@@ -3329,7 +3378,8 @@ static void ha_task(void *arg)
         /* wait for a tap or a live event; poll every HA_POLL_INTERVAL_MS without the live
          * websocket, else an HTTP round every HA_LIVE_RESYNC_MS (pictures: their interval) */
         TickType_t wait = pdMS_TO_TICKS(HA_POLL_INTERVAL_MS), now = xTaskGetTickCount();
-        if (s_lws) {                      /* deadlines: live events must not push them back */
+        bool live = s_lws || s_api_mode;
+        if (live) {                       /* deadlines: live events must not push them back */
             TickType_t due = round_at + pdMS_TO_TICKS(HA_LIVE_RESYNC_MS);
             if (has_pictures() && pic_at + pdMS_TO_TICKS(HA_PICTURE_INTERVAL_MS) < due) due = pic_at + pdMS_TO_TICKS(HA_PICTURE_INTERVAL_MS);
             wait = (int32_t)(due - now) > 0 ? due - now : 0;
@@ -3348,19 +3398,28 @@ static void ha_task(void *arg)
             continue;
         }
         bool timeout = !b;
-        if (s_lws && !timeout) {          /* events came in, but a round may be due anyway */
+        if (s_api_mode != esphome_api_ha_live() || (s_lws && esphome_api_ha_live())) {
+            /* the API's state subscription came or went: drop the old source; an HTTP round
+             * reads every state, then live_start picks the source */
+            ESP_LOGI(TAG, "live: ESPHome API states %s", esphome_api_ha_live() ? "available" : "gone");
+            s_api_mode = false;
+            live_stop();
+            live = false;
+            timeout = true;
+        }
+        if (live && !timeout) {           /* events came in, but a round may be due anyway */
             TickType_t t = xTaskGetTickCount();
             timeout = t - round_at >= pdMS_TO_TICKS(HA_LIVE_RESYNC_MS) ||
                       (has_pictures() && t - pic_at >= pdMS_TO_TICKS(HA_PICTURE_INTERVAL_MS));
         }
         s_err[0] = 0;
-        if (s_lws && (!dash_ws_alive(s_lws) || s_live_lost)) {
+        if ((s_lws && !dash_ws_alive(s_lws)) || ((s_lws || s_api_mode) && s_live_lost)) {
             ESP_LOGW(TAG, "live: %s, resync over HTTP", s_live_lost ? "events dropped" : "connection lost");
             s_live_lost = false;
             live_stop();
             timeout = true;               /* an HTTP round now */
         }
-        if (s_lws) {
+        if (s_lws || s_api_mode) {
             if (b & LIVE_BIT) live_drain();
             b &= ~LIVE_BIT;
             if (b & USER_BITS && !(b & ~USER_BITS)) {   /* taps only: over the websocket */
@@ -3379,11 +3438,11 @@ static void ha_task(void *arg)
             /* due: just the pictures, unless a full round is due */
             if (!b && xTaskGetTickCount() - round_at < pdMS_TO_TICKS(HA_LIVE_RESYNC_MS)) b = PIC_BIT;
         }
-        if (s_lws) ESP_LOGI(TAG, "live: HTTP round (bits 0x%x%s)", (unsigned)b, timeout ? ", timeout" : "");
+        if (s_lws || s_api_mode) ESP_LOGI(TAG, "live: HTTP round (bits 0x%x%s)", (unsigned)b, timeout ? ", timeout" : "");
         /* a background round between live periods doesn't pulse the HA dot (the data is
          * current); polling without the websocket, or the refresh button, does */
-        bool quiet = s_lws && !(b & REFRESH_BIT);
-        bool was_live = s_lws != NULL;
+        bool quiet = (s_lws || s_api_mode) && !(b & REFRESH_BIT);
+        bool was_live = s_lws || s_api_mode;
         live_stop();                      /* HTTP from here: one TLS session at a time */
         if (b == PIC_BIT) {               /* only a page switch: just its pictures */
             fetch_pictures(true);
@@ -3495,6 +3554,7 @@ void ha_client_replay(void)
 
 void ha_client_start(ha_state_cb_t cb, ha_brightness_cb_t bcb, ha_done_cb_t dcb, ha_sensor_cb_t scb, ha_graph_cb_t gcb)
 {
+    esphome_api_set_ha_state_cb(api_states, api_live_changed);
     if (!s_rec_mx) s_rec_mx = xSemaphoreCreateRecursiveMutex();
     s_graph_cb = gcb;
     s_sensor_cb = scb;
