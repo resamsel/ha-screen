@@ -31,6 +31,12 @@ static void add_error(const char *fmt, ...);
 #if BSP_HAS_BATTERY
 #include "bsp_battery.h"
 #endif
+#ifndef BSP_HAS_SHTC3
+#define BSP_HAS_SHTC3 0
+#endif
+#if BSP_HAS_SHTC3
+#include "bsp_shtc3.h"
+#endif
 #include "dash_fetch.h"
 #include "cJSON.h"
 #include "icon_rule.h"
@@ -846,6 +852,19 @@ static void report_diag(void)
                  bsp_usb_connected() ? "on" : "off", diag_name());
         s_rbuf.len = 0;
         ha_request(HTTP_METHOD_POST, path, body, &s_rbuf);
+    }
+#endif
+#if BSP_HAS_SHTC3
+    float tc, rh;
+    if (bsp_shtc3_read(&tc, &rh)) {
+        snprintf(body, sizeof(body), "{\"state\":%.1f,\"attributes\":{\"friendly_name\":\"%s temperature\","
+                 "\"unit_of_measurement\":\"°C\",\"device_class\":\"temperature\",\"state_class\":\"measurement\"}}",
+                 tc, diag_name());
+        diag_post("temperature", body);
+        snprintf(body, sizeof(body), "{\"state\":%.0f,\"attributes\":{\"friendly_name\":\"%s humidity\","
+                 "\"unit_of_measurement\":\"%%\",\"device_class\":\"humidity\",\"state_class\":\"measurement\"}}",
+                 rh, diag_name());
+        diag_post("humidity", body);
     }
 #endif
     report_imu();
