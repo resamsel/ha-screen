@@ -60,6 +60,7 @@ typedef struct {
 } ha_local_t;
 typedef void (*ha_local_cb_t)(ha_local_t *out);
 void ha_client_set_local_cb(ha_local_cb_t cb);  /* call before ha_client_start */
+void ha_client_get_local(ha_local_t *out);       /* the board's current settings */
 
 /* true while the network task talks to HA (a poll, a tap, the dashboard check), then false */
 typedef void (*ha_busy_cb_t)(bool busy);
