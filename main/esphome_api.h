@@ -31,3 +31,12 @@ typedef struct {
 } esphome_board_t;
 typedef void (*esphome_board_cb_t)(esphome_board_t *out);
 void esphome_api_set_board_cb(esphome_board_cb_t cb);
+
+/* HA states over the API (issue #77 step 4). The HA task names the entities live updates
+ * follow; once HA's integration has subscribed to them, their states arrive through the
+ * callback as subscribe_entities-style events (heap JSON, the callee frees it), batched. */
+void esphome_api_set_ha_entities(const char *const *ids, int n);   /* copied */
+bool esphome_api_ha_live(void);       /* HA is subscribed to the current list */
+typedef void (*esphome_ha_state_cb_t)(char *json);
+typedef void (*esphome_ha_live_cb_t)(void);                        /* esphome_api_ha_live() changed */
+void esphome_api_set_ha_state_cb(esphome_ha_state_cb_t states, esphome_ha_live_cb_t live);
