@@ -503,14 +503,10 @@ void app_main(void)
 /* Screen size in the current orientation (portrait 172x320, landscape 320x172) */
 #define SCR_W  lv_disp_get_hor_res(NULL)
 #define SCR_H  lv_disp_get_ver_res(NULL)
-/* value / unit / name fonts: smaller in landscape, where three values share one row */
-/* TILE_LAND: tiles laid out as landscape columns (small fonts). On the grid every tile has its
- * own block, so the portrait fonts are used in both orientations. */
-#if LAYOUT_GRID
+/* TILE_LAND: tiles laid out as landscape columns (small fonts). Never: landscape keeps the
+ * dashboard's arrangement (rows stay stacked; a different layout is the dashboard's job), so
+ * the portrait fonts are used in both orientations. */
 #define TILE_LAND 0
-#else
-#define TILE_LAND s_landscape
-#endif
 #if LAYOUT_GRID
 /* Text step of the tile being laid out (tile_ctx): 0 = today's sizes, 1/2 = 1.5x/2x when its
  * block has room; the value only takes the big (digits-only) fonts while its text is numeric */
@@ -551,7 +547,7 @@ static BSP_BIG_BSS ha_layout_t s_layout;                  /* pages from the HA d
 #define KIND(pg, i)  (s_layout.pages[pg].items[i].kind)   /* each card is its own block */
 #define ROWS(pg)     (s_layout.pages[pg].count)
 
-/* Where row i's value goes: portrait = rows stacked, landscape = side-by-side columns.
+/* Where row i's value goes: rows stacked, in both orientations.
  * cx = horizontal centre, y = top of the value. */
 static void value_pos(int pg, int i, lv_coord_t *cx, lv_coord_t *y);
 /* Top of a value label whose digits are centred on y = c (name and icon hang off it) */
@@ -881,14 +877,8 @@ static void value_pos(int pg, int i, lv_coord_t *cx, lv_coord_t *y)
         return;
     }
 #endif
-    if (s_landscape) {
-        lv_coord_t colw = SCR_W / LV_MAX(ROWS(pg), 1);
-        *cx = i * colw + colw / 2;
-        *y = value_top(TOP_M + (SCR_H - TOP_M - BOTTOM_M) / 2);
-    } else {
-        *cx = SCR_W / 2;
-        *y = row_y(i, ROWS(pg));
-    }
+    *cx = SCR_W / 2;
+    *y = row_y(i, ROWS(pg));
 }
 
 /* ---- Name labels: shortened when too wide ---- */
@@ -3335,7 +3325,7 @@ static float nice_ceil(float x)
     return 10 * mag;
 }
 
-/* Area of graph gi on its page: graphs stacked in portrait, side by side in landscape. The whole
+/* Area of graph gi on its page: graphs stacked, in both orientations. The whole
  * card: panels, pictures, charts (graph_block: where its text goes) */
 static void card_block(int gi, lv_area_t *a)
 {
@@ -3351,13 +3341,8 @@ static void card_block(int gi, lv_area_t *a)
 #endif
     int pg = GPG(gi), r = GROW(gi), n = LV_MAX(ROWS(pg), 1);
     lv_coord_t top = TOP_M, bottom = SCR_H - BOTTOM_M;
-    if (s_landscape) {
-        lv_coord_t w = SCR_W / n;
-        a->x1 = r * w; a->x2 = a->x1 + w - 1; a->y1 = top; a->y2 = bottom - 1;
-    } else {
-        lv_coord_t h = (bottom - top) / n;
-        a->x1 = 0; a->x2 = SCR_W - 1; a->y1 = top + r * h; a->y2 = a->y1 + h - 1;
-    }
+    lv_coord_t h = (bottom - top) / n;
+    a->x1 = 0; a->x2 = SCR_W - 1; a->y1 = top + r * h; a->y2 = a->y1 + h - 1;
 }
 
 /* Where a card's text and controls go: its block, but in a rounded screen corner pulled in from
@@ -3785,7 +3770,7 @@ static void group_area(int g, lv_area_t *a)
 /* Lay out every element on page pg for the current zoom levels. The active number grows
  * about its centre; its unit keeps its size and follows the number's right edge and
  * baseline; its name moves down to keep the gap. Neighbours move apart by the extra size
- * (rows up/down in portrait, columns left/right in landscape), and an element that would
+ * (rows up/down), and an element that would
  * cross the screen (or graph) edge is pushed back inside, so nothing gets cut off. */
 static void page_relayout(int pg)
 {
@@ -3813,7 +3798,7 @@ static void page_relayout(int pg)
      * on mixed pages every value stays inside its own block */
     bool pure = true;
     for (int i = 0; i < ROWS(pg); i++) pure &= KIND(pg, i) == LAYOUT_VALUES;
-    bool cols = s_landscape && pure;
+    bool cols = false;                    /* rows stay stacked in landscape too */
     lv_coord_t right_bound = SCR_W - 2;
     const lv_font_t *vf;
     for (int k = 0; k < n; k++) {
@@ -3876,13 +3861,12 @@ static void page_relayout(int pg)
         lv_obj_set_style_translate_x(o[k][2], tx, 0);
         /* the name below a row moves down with the growing value; the graph name above stays */
         lv_obj_set_style_translate_y(o[k][2], corner ? 0 : ty + gh / 2, 0);
-        /* a tile's icon moves with the growing value: out to its left (portrait) or up
-         * above it (landscape) */
+        /* a tile's icon moves with the growing value, out to its left */
         int pg_k = group_page(gs[k]), row_k = gs[k] % LAYOUT_MAX_ROWS;
         lv_obj_t *ic = !corner ? s_icon[pg_k][row_k] : NULL;
         if (ic) {
-            lv_obj_set_style_translate_x(ic, s_landscape ? tx : tx - gw / 2, 0);
-            lv_obj_set_style_translate_y(ic, s_landscape ? ty - gh / 2 : ty, 0);
+            lv_obj_set_style_translate_x(ic, tx - gw / 2, 0);
+            lv_obj_set_style_translate_y(ic, ty, 0);
         }
     }
 }
