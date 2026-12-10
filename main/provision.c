@@ -15,6 +15,7 @@
 #include "esp_http_server.h"
 #include "lwip/sockets.h"
 #include "nvs.h"
+#include "mbedtls/base64.h"
 #include "config.h"
 #include "provision.h"
 #include "secrets_env.h"   /* optional build-time defaults */
@@ -33,6 +34,7 @@ static const char *TAG = "prov";
 #define NS "prov"
 
 static char s_ssid[33], s_pass[65], s_url[128], s_token[300], s_bearer[310];
+static char s_apikey[48];   /* ESPHome API encryption key, base64 of 32 bytes; "" = plaintext */
 
 static void load_key(nvs_handle_t h, bool open, const char *key, char *dst, size_t n, const char *def)
 {
@@ -48,6 +50,7 @@ void prov_load(void)
     load_key(h, open, "pass", s_pass, sizeof(s_pass), WIFI_PASS);
     load_key(h, open, "url", s_url, sizeof(s_url), HA_URL_DEFAULT);
     load_key(h, open, "token", s_token, sizeof(s_token), HA_TOKEN);
+    load_key(h, open, "apikey", s_apikey, sizeof(s_apikey), "");
     if (open) nvs_close(h);
     size_t l = strlen(s_url);
     while (l && s_url[l - 1] == '/') s_url[--l] = 0;
@@ -60,6 +63,18 @@ const char *prov_pass(void) { return s_pass; }
 const char *prov_url(void) { return s_url; }
 const char *prov_token(void) { return s_token; }
 const char *prov_bearer(void) { return s_bearer; }
+
+/* base64 of exactly 32 bytes (ESPHome's "encryption: key:") */
+static bool key_decode(const char *b64, uint8_t out[32])
+{
+    uint8_t buf[48];
+    size_t n = 0;
+    if (!b64[0] || mbedtls_base64_decode(buf, sizeof(buf), &n, (const unsigned char *)b64, strlen(b64)) || n != 32) return false;
+    memcpy(out, buf, 32);
+    return true;
+}
+
+bool prov_api_key(uint8_t out[32]) { return key_decode(s_apikey, out); }
 
 static char s_reason[160];             /* why the portal opened ("" = asked for / first boot) */
 
@@ -187,8 +202,13 @@ static esp_err_t form_get(httpd_req_t *req)
     chunk(req, url);
     chunk(req, "\"></label><label>Long-lived access token<input name=token autocapitalize=none autocorrect=off spellcheck=false maxlength=299 placeholder=\"");
     chunk(req, s_token[0] ? "unchanged" : "HA > profile > Security");
-    chunk(req, "\"></label><small>Leave password or token empty to keep the stored one.</small>"
-                                  "<br><button>Save and restart</button></form>");
+    chunk(req, "\"></label><label>ESPHome API encryption key<input name=apikey id=apikey autocapitalize=none autocorrect=off spellcheck=false maxlength=44 placeholder=\"empty: no encryption\" value=\"");
+    chunk(req, s_apikey);    /* shown: HA asks for it when it adds the board */
+    chunk(req, "\"></label><small>32 bytes, base64, as in ESPHome's <code>api: encryption: key:</code>. Copy it into "
+               "Home Assistant when it asks. <a href=# onclick=\"var b=new Uint8Array(32);crypto.getRandomValues(b);"
+               "document.getElementById('apikey').value=btoa(String.fromCharCode.apply(null,b));return false\">Generate one</a></small>"
+               "<p><small>Leave password or token empty to keep the stored one.</small></p>"
+               "<button>Save and restart</button></form>");
     return httpd_resp_sendstr_chunk(req, NULL);
 }
 
@@ -226,13 +246,17 @@ static esp_err_t form_post(httpd_req_t *req)
         if (r <= 0) { free(body); return ESP_FAIL; }
         got += r;
     }
-    char name[32] = "", ssid[33] = "", pass[65] = "", url[128] = "", token[300] = "";
+    char name[32] = "", ssid[33] = "", pass[65] = "", url[128] = "", token[300] = "", apikey[64] = "";
     form_value(body, "name", name, sizeof(name));
     form_value(body, "ssid", ssid, sizeof(ssid));
     form_value(body, "pass", pass, sizeof(pass));
     form_value(body, "url", url, sizeof(url));
     form_value(body, "token", token, sizeof(token));
+    form_value(body, "apikey", apikey, sizeof(apikey));
     free(body);
+    uint8_t k[32];
+    if (apikey[0] && !key_decode(apikey, k))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The encryption key must be 32 bytes in base64 (44 characters), or empty");
     size_t ul = strlen(url);
     while (ul && url[ul - 1] == '/') url[--ul] = 0;
     if (!name[0] || !ssid[0] || strncmp(url, "http", 4) || (!token[0] && !s_token[0]))
@@ -246,6 +270,7 @@ static esp_err_t form_post(httpd_req_t *req)
     if (pass[0] || !same_net) nvs_set_str(h, "pass", pass);
     nvs_set_str(h, "url", url);
     if (token[0]) nvs_set_str(h, "token", token);
+    nvs_set_str(h, "apikey", apikey);   /* empty: plaintext */
     nvs_commit(h);
     nvs_close(h);
     if (nvs_open("board", NVS_READWRITE, &h) == ESP_OK) {
