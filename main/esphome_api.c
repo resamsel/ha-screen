@@ -21,6 +21,7 @@
 #include "esp_heap_caps.h"
 #include "esp_app_desc.h"
 #include "mdns.h"
+#include "mbedtls/platform_util.h"
 #include "bsp_board.h"
 #if BSP_HAS_BATTERY
 #include "bsp_battery.h"
@@ -30,6 +31,8 @@
 #endif
 #include "ha_client.h"
 #include "esphome_api.h"
+#include "esphome_noise.h"
+#include "provision.h"
 
 #ifndef BSP_EPAPER
 #define BSP_EPAPER 0
@@ -210,6 +213,17 @@ static uint32_t board_hash(void)
 static int s_client = -1;
 static bool s_subscribed;
 
+/* Noise (step 3): with a key from the setup portal every client must encrypt */
+#define NOISE_NAME "Noise_NNpsk0_25519_ChaChaPoly_SHA256"
+static uint8_t s_psk[NOISE_KEY_LEN];
+static bool s_noise;                     /* a key is set */
+enum { CS_HELLO, CS_HANDSHAKE, CS_DATA };
+static int s_cstate;                     /* this connection's Noise state */
+static noise_cipher_t s_tx, s_rx;
+static uint8_t s_prologue[12 + 2 + 64];
+static size_t s_prologue_len;
+static uint8_t s_nbuf[4 + 1024 + NOISE_TAG_LEN];   /* one Noise frame (in or out) */
+
 static bool send_all(const uint8_t *d, size_t n)
 {
     while (n) {
@@ -221,8 +235,36 @@ static bool send_all(const uint8_t *d, size_t n)
     return true;
 }
 
+/* A Noise frame: 0x01, length (big-endian 16 bit), payload */
+static bool send_noise_frame(const uint8_t *d, size_t n)
+{
+    uint8_t h[3] = {0x01, (uint8_t)(n >> 8), (uint8_t)n};
+    return send_all(h, 3) && (!n || send_all(d, n));
+}
+
+/* Handshake failure with its reason (ESPHome's wire contract: 0x01, then the text) */
+static void send_reject(const char *why)
+{
+    uint8_t b[40];
+    size_t n = strlen(why);
+    if (n > sizeof(b) - 1) n = sizeof(b) - 1;
+    b[0] = 0x01;
+    memcpy(b + 1, why, n);
+    send_noise_frame(b, n + 1);
+    ESP_LOGW(TAG, "handshake rejected: %s", why);
+}
+
 static bool send_msg(uint32_t type, const pb_t *body)
 {
+    size_t blen = body ? body->len : 0;
+    if (s_noise) {        /* encrypted: type and length (16 bit each) before the payload */
+        if (s_cstate != CS_DATA || 4 + blen + NOISE_TAG_LEN > sizeof(s_nbuf)) return false;
+        uint8_t *m = s_nbuf;
+        m[0] = type >> 8; m[1] = type; m[2] = blen >> 8; m[3] = blen;
+        if (blen) memcpy(m + 4, body->buf, blen);
+        if (!noise_encrypt(&s_tx, m, 4 + blen, m)) return false;
+        return send_noise_frame(m, 4 + blen + NOISE_TAG_LEN);
+    }
     pb_t hdr = {.len = 0};
     hdr.buf[hdr.len++] = 0x00;
     pb_varint(&hdr, body ? body->len : 0);
@@ -280,6 +322,7 @@ static bool send_device_info(void)
     pb_str(&p, 9, app->version);
     pb_str(&p, 12, "ha-screen");
     pb_str(&p, 13, ha_client_board_name());
+    pb_bool(&p, 19, s_noise);                  /* api_encryption_supported */
     return send_msg(MSG_DEVICE_INFO_RESP, &p);
 }
 
@@ -537,30 +580,94 @@ static bool handle(uint32_t type)
     }
 }
 
-/* Read one frame; false on a closed or broken connection */
-static bool read_frame(void)
+/* A decoded message: commands carry fields we read, the rest only their type */
+static bool dispatch(uint32_t type, const uint8_t *body, size_t len)
 {
-    uint8_t pre;
-    uint32_t len, type;
-    if (!recv_all(&pre, 1) || pre != 0x00) {
-        if (pre == 0x01) ESP_LOGW(TAG, "client wants encryption; this board speaks plaintext only");
-        return false;
+    if (type == MSG_SWITCH_CMD || type == MSG_NUMBER_CMD || type == MSG_SELECT_CMD || type == MSG_TEXT_CMD) {
+        command(type, body, len);
+        return true;     /* the new state follows from the settings poll */
     }
+    return handle(type);
+}
+
+/* Plaintext frame after its 0x00 preamble */
+static bool read_plain(void)
+{
+    uint32_t len, type;
     if (!recv_varint(&len) || !recv_varint(&type)) return false;
     uint8_t body[300];   /* a notification text and its framing */
     size_t got = 0;
-    while (len) {        /* only commands carry fields we read; they are small */
+    while (len) {
         uint8_t skip[64];
         size_t n = len < sizeof(skip) ? len : sizeof(skip);
         if (!recv_all(skip, n)) return false;
         if (got + n <= sizeof(body)) { memcpy(body + got, skip, n); got += n; }
         len -= n;
     }
-    if (type == MSG_SWITCH_CMD || type == MSG_NUMBER_CMD || type == MSG_SELECT_CMD || type == MSG_TEXT_CMD) {
-        command(type, body, got);
-        return true;     /* the new state follows from the settings poll */
+    return dispatch(type, body, got);
+}
+
+/* Noise frame after its 0x01 indicator: handshake steps, then encrypted messages */
+static bool read_noise(void)
+{
+    uint8_t h[2];
+    if (!recv_all(h, 2)) return false;
+    size_t n = h[0] << 8 | h[1];
+    if (n > sizeof(s_nbuf)) { send_reject("Bad handshake packet len"); return false; }
+    if (!recv_all(s_nbuf, n)) return false;
+    switch (s_cstate) {
+    case CS_HELLO: {     /* client hello: its payload joins the prologue; we answer with ours */
+        if (n > sizeof(s_prologue) - 14) return false;
+        memcpy(s_prologue, "NoiseAPIInit", 12);
+        s_prologue[12] = n >> 8;
+        s_prologue[13] = n;
+        memcpy(s_prologue + 14, s_nbuf, n);
+        s_prologue_len = 14 + n;
+        uint8_t hello[1 + sizeof(s_host) + sizeof(s_mac_txt)];
+        size_t hl = 0, nl = strlen(s_host) + 1, ml = strlen(s_mac_txt) + 1;
+        hello[hl++] = 0x01;                    /* chosen protocol: Noise_NNpsk0_25519_ChaChaPoly_SHA256 */
+        memcpy(hello + hl, s_host, nl); hl += nl;          /* name, so HA picks the right key */
+        memcpy(hello + hl, s_mac_txt, ml); hl += ml;
+        s_cstate = CS_HANDSHAKE;
+        return send_noise_frame(hello, hl);
     }
-    return handle(type);
+    case CS_HANDSHAKE: {
+        if (!n || s_nbuf[0] != 0x00) { send_reject("Bad handshake error byte"); return false; }
+        if (n - 1 != NOISE_HS_LEN) { send_reject("Bad handshake packet len"); return false; }
+        uint8_t reply[1 + NOISE_HS_LEN];
+        noise_result_t r = noise_responder_handshake(s_psk, s_prologue, s_prologue_len, s_nbuf + 1, reply + 1, &s_tx, &s_rx);
+        if (r == NOISE_MAC_FAILURE) { send_reject("Handshake MAC failure"); return false; }   /* HA: wrong key */
+        if (r != NOISE_OK) { send_reject("Handshake error"); return false; }
+        reply[0] = 0x00;
+        s_cstate = CS_DATA;
+        ESP_LOGI(TAG, "encrypted session up");
+        return send_noise_frame(reply, sizeof(reply));
+    }
+    default: {
+        if (n < 4 + NOISE_TAG_LEN || !noise_decrypt(&s_rx, s_nbuf, n, s_nbuf)) {
+            ESP_LOGW(TAG, "can't decrypt a message");
+            return false;
+        }
+        size_t len = s_nbuf[2] << 8 | s_nbuf[3];
+        if (len > n - NOISE_TAG_LEN - 4) return false;
+        return dispatch(s_nbuf[0] << 8 | s_nbuf[1], s_nbuf + 4, len);
+    }
+    }
+}
+
+/* Read one frame; false on a closed or broken connection */
+static bool read_frame(void)
+{
+    uint8_t pre;
+    if (!recv_all(&pre, 1)) return false;
+    if (s_noise) {
+        if (pre == 0x01) return read_noise();
+        send_reject("Bad indicator byte");      /* a plaintext client: HA then asks for the key */
+        return false;
+    }
+    if (pre == 0x00) return read_plain();
+    ESP_LOGW(TAG, "client wants encryption; no key is set in the setup portal");
+    return false;
 }
 
 static void client_close(void)
@@ -570,6 +677,9 @@ static void client_close(void)
     s_subscribed = false;
     s_sent_has = false;
     s_listed = false;
+    s_cstate = CS_HELLO;
+    mbedtls_platform_zeroize(&s_tx, sizeof(s_tx));
+    mbedtls_platform_zeroize(&s_rx, sizeof(s_rx));
 }
 
 static void mdns_refresh(void)
@@ -599,8 +709,10 @@ static void mdns_announce(void)
         {"project_name", "resamsel.ha-screen"},
         {"project_version", app->version},
         {"friendly_name", ha_client_board_name()},
+        {"api_encryption", NOISE_NAME},         /* last: left out without a key */
     };
-    esp_err_t err = mdns_service_add(s_host, "_esphomelib", "_tcp", API_PORT, txt, sizeof(txt) / sizeof(txt[0]));
+    size_t ntxt = sizeof(txt) / sizeof(txt[0]) - (s_noise ? 0 : 1);
+    esp_err_t err = mdns_service_add(s_host, "_esphomelib", "_tcp", API_PORT, txt, ntxt);
     ESP_LOGI(TAG, "mDNS %s._esphomelib._tcp: %s", s_host, esp_err_to_name(err));
 }
 
@@ -669,6 +781,8 @@ void esphome_api_start(void)
     snprintf(s_mac_txt, sizeof(s_mac_txt), "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     snprintf(s_mac_str, sizeof(s_mac_str), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     make_host(s_host, sizeof(s_host));
+    s_noise = prov_api_key(s_psk);
+    ESP_LOGI(TAG, "API %s", s_noise ? "encrypted (Noise)" : "plaintext (no key set)");
     mdns_announce();
-    xTaskCreate(api_task, "esphome_api", 6144, NULL, 4, NULL);
+    xTaskCreate(api_task, "esphome_api", 8192, NULL, 4, NULL);
 }

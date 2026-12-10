@@ -13,6 +13,8 @@ const char *prov_pass(void);
 const char *prov_url(void);      /* no trailing slash */
 const char *prov_token(void);
 const char *prov_bearer(void);   /* "Bearer <token>" */
+/* The ESPHome API encryption key (32 bytes) into out; false if none is set (plaintext) */
+bool prov_api_key(unsigned char out[32]);
 
 /* Ask for the portal on the next boot, with the reason shown at the top of the form (used
  * when Wi-Fi or HA never worked since boot) */
