@@ -26,6 +26,7 @@
 #include "wx_layout.h"
 #include "ota.h"
 #include "ota_ref.h"
+#include "esp_timer.h"
 
 #include "bsp_board.h"
 #ifndef BSP_EPAPER
@@ -171,6 +172,8 @@ static volatile bool s_in_portal;   /* the setup portal is running */
 static void local_settings(ha_local_t *o);
 static void esphome_cmd(esphome_setting_t setting, float value, const char *text);
 static void esphome_board(esphome_board_t *o);
+static void esphome_update(esphome_update_t *o);
+static void esphome_update_cmd(bool install);
 static bool s_busy = false;
 static bool s_pres_on = false;        /* presentation mode (see "Presentation mode") */
 static uint16_t s_pres_secs = 10;   /* a refresh or view change is on its way */
@@ -457,6 +460,7 @@ void app_main(void)
     ha_client_set_local_cb(local_settings);
     esphome_api_set_cmd_cb(esphome_cmd);
     esphome_api_set_board_cb(esphome_board);
+    esphome_api_set_update_cb(esphome_update, esphome_update_cmd);
     ha_client_set_landscape_cb(ha_landscape_changed);
     ha_client_set_pres_cb(ha_pres_changed);
     ha_client_set_night_cb(ha_night_changed);
@@ -4543,8 +4547,12 @@ static void fw_labels(void)
 static void fw_poll(lv_timer_t *t) { if (s_fw_dirty) fw_labels(); }
 
 /* OTA task: progress */
+static volatile bool s_fw_install;   /* an install (not a check) is running */
+static volatile int s_fw_pct = -1;   /* download / icons progress for HA's update entity */
 static void fw_progress(ota_state_t st, int pct, const char *msg)
 {
+    s_fw_pct = st == OTA_DOWNLOADING ? pct : -1;
+    if (st == OTA_FAILED || st == OTA_UP_TO_DATE || st == OTA_AVAILABLE) s_fw_install = false;
     if (!lvgl_port_lock(0)) return;
     snprintf(s_fw_msg, sizeof s_fw_msg, "%s", msg);
     s_fw_busy = st == OTA_CHECKING || st == OTA_DOWNLOADING || st == OTA_REBOOTING;
@@ -4560,6 +4568,7 @@ static void ha_ota(const char *ref)
     char url[256];
     if (!ota_ref_url(ref, HA_OTA_ASSET, url, sizeof url)) { ha_client_set_ota_result("Refused: not a release tag or GitHub URL"); return; }
     if (s_fw_busy || !ota_start(url, fw_progress)) { ha_client_set_ota_result("Busy: an update is already running"); return; }
+    s_fw_install = true;
     if (lvgl_port_lock(0)) {
         s_fw_busy = true;
         snprintf(s_fw_msg, sizeof s_fw_msg, "Checking...");
@@ -4582,8 +4591,39 @@ static void fw_auto_check(void)
 static void fw_update_cb(lv_event_t *e)
 {
     if (s_fw_busy) return;
-    if (ota_start(HA_OTA_URL, fw_progress)) { s_fw_busy = true; snprintf(s_fw_msg, sizeof s_fw_msg, "Checking..."); }
+    if (ota_start(HA_OTA_URL, fw_progress)) { s_fw_install = true; s_fw_busy = true; snprintf(s_fw_msg, sizeof s_fw_msg, "Checking..."); }
     fw_labels();
+}
+
+/* API task: HA's update entity (esphome_api.c) */
+static void esphome_update(esphome_update_t *o)
+{
+    o->in_progress = s_fw_busy && s_fw_install;
+    o->pct = s_fw_pct;
+    snprintf(o->current, sizeof o->current, "%s", ota_version());
+    snprintf(o->latest, sizeof o->latest, "%s", ota_latest());
+    snprintf(o->summary, sizeof o->summary, "%s", s_fw_msg);
+    /* HA shows "latest" only after a check: one a minute after boot, then every 6 hours */
+    static int64_t next_check_us = 60 * 1000000LL;
+    int64_t now = esp_timer_get_time();
+    if (!s_fw_busy && now >= next_check_us) {
+        next_check_us = now + 6 * 3600 * 1000000LL;
+        esphome_update_cmd(false);
+    }
+}
+
+/* API task: Install starts the same OTA as the Firmware page's Update button; Check looks */
+static void esphome_update_cmd(bool install)
+{
+    if (!lvgl_port_lock(0)) return;
+    if (!s_fw_busy && (install ? ota_start(HA_OTA_URL, fw_progress) : ota_check(HA_OTA_URL, fw_progress))) {
+        s_fw_busy = true;
+        s_fw_install = install;
+        if (!install) { s_fw_checked = true; s_fw_check_at = lv_tick_get(); }
+        snprintf(s_fw_msg, sizeof s_fw_msg, install ? "Checking..." : "Checking for updates...");
+        s_fw_dirty = true;
+    }
+    lvgl_port_unlock();
 }
 
 enum { CFG_UNDECIDED, CFG_VERTICAL, CFG_BACK };

@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 
 /* ESPHome native API (plaintext; issue #77): diagnostics as sensors, settings as switches / numbers.
  * Serves TCP 6053 and announces _esphomelib._tcp over mDNS so Home Assistant
@@ -32,6 +33,17 @@ typedef struct {
 typedef void (*esphome_board_cb_t)(esphome_board_t *out);
 void esphome_api_set_board_cb(esphome_board_cb_t cb);
 
+/* Firmware update entity: what HA's update card shows, read on the API task */
+typedef struct {
+    bool in_progress;             /* a check, or the restart into update mode */
+    int pct;                      /* -1: no progress to show */
+    char current[32], latest[32]; /* latest "" = not checked yet (HA then shows current) */
+    char summary[64];             /* the last OTA status */
+} esphome_update_t;
+typedef void (*esphome_update_cb_t)(esphome_update_t *out);
+/* install: true = Install (update to latest), false = check for a new version */
+typedef void (*esphome_update_cmd_cb_t)(bool install);
+void esphome_api_set_update_cb(esphome_update_cb_t read, esphome_update_cmd_cb_t cmd);
 /* HA states over the API (issue #77 step 4). The HA task names the entities live updates
  * follow; once HA's integration has subscribed to them, their states arrive through the
  * callback as subscribe_entities-style events (heap JSON, the callee frees it), batched. */
