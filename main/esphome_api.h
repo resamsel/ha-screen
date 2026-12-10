@@ -1,7 +1,33 @@
 #pragma once
 
-/* ESPHome native API (plaintext, read-only diagnostics; issue #77 step 1).
+/* ESPHome native API (plaintext; issue #77): diagnostics as sensors, settings as switches / numbers.
  * Serves TCP 6053 and announces _esphomelib._tcp over mDNS so Home Assistant
  * discovers the board as an ESPHome device. Safe to call more than once: only
  * the first call (after Wi-Fi has an IP) starts the server. */
 void esphome_api_start(void);
+
+/* Settings Home Assistant can change (switch / number entities) */
+typedef enum {
+    ES_DARK, ES_LANDSCAPE, ES_PRES, ES_PRES_SECS, ES_BRIGHTNESS, ES_NIGHT, ES_NIGHT_BRI,
+    ES_SCR_TO, ES_AUTOROT, ES_MOTION, ES_SAVER,
+    ES_PAGE, ES_DASH, ES_VIEW, ES_NOTIFY,   /* number, selects, text */
+    ES_COUNT
+} esphome_setting_t;
+
+/* Called on the API task when HA changes a setting: value for switches (0 / 1) and numbers
+ * (ES_PAGE counted from 1), text for ES_NOTIFY ("" = dismiss) and the selects (the option,
+ * index in value). Apply it the way the board's own controls do; the new state is read back
+ * through ha_client_get_local and the board callback. */
+typedef void (*esphome_cmd_cb_t)(esphome_setting_t setting, float value, const char *text);
+void esphome_api_set_cmd_cb(esphome_cmd_cb_t cb);
+
+/* What the board shows: the select options and states, the page, the notification */
+#define ESPHOME_MAX_OPTIONS 8
+typedef struct {
+    int ndash, cur_dash, nview, cur_view;   /* cur_* = -1: none */
+    int npages, page;                        /* page counted from 0 */
+    char dash[ESPHOME_MAX_OPTIONS][32], view[ESPHOME_MAX_OPTIONS][32];
+    char notify[256];                        /* "" = none shown */
+} esphome_board_t;
+typedef void (*esphome_board_cb_t)(esphome_board_t *out);
+void esphome_api_set_board_cb(esphome_board_cb_t cb);
