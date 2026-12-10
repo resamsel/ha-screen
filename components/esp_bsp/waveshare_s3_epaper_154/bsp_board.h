@@ -15,6 +15,7 @@
 #define BSP_HAS_TOUCH    0
 #define BSP_EPAPER       1              /* no animations, light theme only */
 #define BSP_HAS_BATTERY  1              /* bsp_battery.h: posted as sensor.<board>_battery */
+#define BSP_HAS_SHTC3    1              /* bsp_shtc3.h: sensor.<board>_temperature, _humidity */
 #define BSP_PANEL_GAP_X  0
 #define BSP_PANEL_GAP_Y  0
 #define BSP_HA_STACK     12288

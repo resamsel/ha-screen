@@ -1,8 +1,10 @@
 #include "bsp_i2c.h"
 
+/* Creates the bus on the first call; later calls return the same bus (main.c and bsp_shtc3.c) */
 i2c_master_bus_handle_t bsp_i2c_init(void)
 {
-    i2c_master_bus_handle_t bus;
+    static i2c_master_bus_handle_t bus;
+    if (bus) return bus;
     i2c_master_bus_config_t cfg = {
         .clk_source = I2C_CLK_SRC_DEFAULT,
         .i2c_port = 0,
