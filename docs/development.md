@@ -29,15 +29,15 @@ Without a reference a test is skipped; a mismatch writes the screenshot and a di
 
 ## Boards
 
-| | Waveshare ESP32-C6-Touch-LCD-1.47 | ThingPulse ePulse Feather + 3.5" wing | Waveshare ESP32-C6-Touch-AMOLED-1.8 |
-|---|---|---|---|
-| Build | `idf.py build` | `tools/idf-thingpulse.sh build` | `tools/idf-amoled.sh build` |
-| Build dir / sdkconfig / lock | `build/`, `sdkconfig`, `dependencies.lock` | `build-thingpulse/`, `sdkconfig.thingpulse` (git-ignored), `dependencies.lock.esp32` | `build-amoled/`, `sdkconfig.amoled` (git-ignored), `dependencies.lock.amoled` |
-| Board code | `components/esp_bsp/waveshare_c6_147/` | `components/esp_bsp/thingpulse_epulse_35/` | `components/esp_bsp/waveshare_c6_amoled_18/` |
-| Partition table | `partitions.csv` | `partitions.thingpulse.csv` | `partitions.amoled.csv` (16 MB) |
-| Layout | stacked, 12 pages | card grid, 12 pages | card grid, 4 pages |
-| Release assets | `ha-screen.bin`, `ha-screen-full.bin` | `ha-screen-thingpulse.bin`, `ha-screen-thingpulse-full.bin` | `ha-screen-amoled.bin`, `ha-screen-amoled-full.bin` |
-| Console / screenshots | USB-Serial-JTAG | UART0 at 1 Mbaud (`tools/screenshot.py <port> out.png --baud=1000000`) | USB-Serial-JTAG |
+| | Waveshare ESP32-C6-Touch-LCD-1.47 | ThingPulse ePulse Feather + 3.5" wing | Waveshare ESP32-C6-Touch-AMOLED-1.8 | Waveshare ESP32-S3-ePaper-1.54 |
+|---|---|---|---|---|
+| Build | `idf.py build` | `tools/idf-thingpulse.sh build` | `tools/idf-amoled.sh build` | `tools/idf-epaper.sh build` |
+| Build dir / sdkconfig / lock | `build/`, `sdkconfig`, `dependencies.lock` | `build-thingpulse/`, `sdkconfig.thingpulse` (git-ignored), `dependencies.lock.esp32` | `build-amoled/`, `sdkconfig.amoled` (git-ignored), `dependencies.lock.amoled` | `build-epaper/`, `sdkconfig.epaper` (git-ignored), `dependencies.lock.esp32s3` |
+| Board code | `components/esp_bsp/waveshare_c6_147/` | `components/esp_bsp/thingpulse_epulse_35/` | `components/esp_bsp/waveshare_c6_amoled_18/` | `components/esp_bsp/waveshare_s3_epaper_154/` |
+| Partition table | `partitions.csv` | `partitions.thingpulse.csv` | `partitions.amoled.csv` (16 MB) | `partitions.thingpulse.csv` (8 MB) |
+| Layout | stacked, 12 pages | card grid, 12 pages | card grid, 4 pages | stacked, 12 pages |
+| Release assets | `ha-screen.bin`, `ha-screen-full.bin` | `ha-screen-thingpulse.bin`, `ha-screen-thingpulse-full.bin` | `ha-screen-amoled.bin`, `ha-screen-amoled-full.bin` | `ha-screen-epaper.bin`, `ha-screen-epaper-full.bin` |
+| Console / screenshots | USB-Serial-JTAG | UART0 at 1 Mbaud (`tools/screenshot.py <port> out.png --baud=1000000`) | USB-Serial-JTAG | USB-Serial-JTAG |
 
 The board is a build-time choice (`HA_SCREEN_BOARD` in `main/Kconfig.projbuild`), picked by the
 target: `sdkconfig.defaults.esp32` sets everything the ThingPulse needs. The AMOLED 1.8 shares the
@@ -46,7 +46,7 @@ share `managed_components/`, which the component manager swaps on each switch (s
 the component manager can't read the board choice, so every C6 build fetches the AMOLED's drivers
 too (`main/idf_component.yml`), and `components/esp_bsp` requires both C6 boards' drivers (its
 requirements are read before the sdkconfig exists); only the sources follow the board.
-`tools/package_release.sh <waveshare|thingpulse|amoled> <dir>` writes a board's release files.
+`tools/package_release.sh <waveshare|thingpulse|amoled|epaper> <dir>` writes a board's release files.
 
 **ThingPulse first flash** (the factory firmware is gone afterwards; save it first with
 `esptool.py read_flash 0 0x800000 backup.bin`):
@@ -62,6 +62,14 @@ held at power-on starts the ROM downloader, so the setup portal is opened by hol
 1 s after a reset. OTA updates only replace the app: each board keeps the partition table it
 was first flashed with. An image for the other chip fails on the first write ("Wrong board
 image") before anything is switched.
+
+**ESP32-S3-ePaper-1.54** (issue #111): 200x200 black/white e-paper, no touch. The BSP puts the
+panel behind the esp_lcd interface: LVGL still renders RGB565, `draw_bitmap` thresholds it into a
+1-bit frame, and a task sends it with a partial refresh once drawing has been quiet for 150 ms;
+every 30th refresh is a full one (flashes, clears ghosting). Grey shades become black or white,
+so low-contrast colours can vanish. BOOT steps to the next page, PWR to the previous one; GPIO 17
+is driven high at boot so the board stays on from its battery. `sdkconfig.defaults.esp32s3`
+(picked by the target) sets the board; first flash with `tools/idf-epaper.sh -p /dev/cu.usbmodem-XXXX flash`.
 
 **AMOLED 1.8 first flash** (save the factory firmware first:
 `esptool.py read_flash 0 0x1000000 backup.bin`):

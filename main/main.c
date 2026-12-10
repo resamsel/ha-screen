@@ -27,6 +27,15 @@
 #include "ota_ref.h"
 
 #include "bsp_board.h"
+#ifndef BSP_EPAPER
+#define BSP_EPAPER 0
+#endif
+#if BSP_EPAPER
+/* e-paper: every refresh costs ~0.3 s and flickers, so animations jump to their end value */
+#define lv_anim_set_time(a, t)          lv_anim_set_time((a), 0)
+#define lv_anim_set_playback_time(a, t) lv_anim_set_playback_time((a), 0)
+#define lv_anim_set_repeat_count(a, n)  lv_anim_set_repeat_count((a), 0)
+#endif
 #define BUTTON_GPIO BSP_BUTTON_GPIO   /* BOOT button, low when pressed */
 #include "driver/gpio.h"
 static void button_init(void);
@@ -173,7 +182,7 @@ static bool s_offline_state = true;
 static void apply_theme(void);
 static void ui_refill(void);
 static bool s_swiped = false;   /* this touch became a swipe: buttons ignore its release */
-static bool s_light = false;   /* current theme */
+static bool s_light = BSP_EPAPER;   /* current theme (e-paper: always light) */
 static int s_boot_page = -1;   /* page saved before the last reboot, until the pages exist */
 static bool s_refreshing = false;
 static void refresh_cb(lv_event_t *e);
@@ -200,6 +209,9 @@ static lv_obj_t *s_wifi_icon[2];
 static lv_obj_t *s_ha_icon[2];
 
 /* Rounded screen corners: 0 on boards without them (see graph_block) */
+#ifndef BSP_HAS_TOUCH
+#define BSP_HAS_TOUCH 1   /* 0: no touch panel, the buttons drive the choosers (e-paper) */
+#endif
 #ifndef BSP_CORNER_R
 #define BSP_CORNER_R 0
 #endif
@@ -278,6 +290,10 @@ static lv_color_t theme_col(bool light, int c, uint32_t def)
  * background colour */
 static void set_screen_bg(lv_obj_t *scr, bool light)
 {
+    if (BSP_EPAPER) {   /* no background images on e-paper: plain white */
+        lv_obj_set_style_bg_color(scr, lv_color_white(), 0);
+        return;
+    }
     lv_obj_set_style_bg_color(scr, theme_col(light, THEME_BG, light ? 0xFFFFFF : 0x000000), 0);
 #if LAYOUT_GRID
     /* 320x480 / 480x320: the 320x320 image zoomed 1.5x (480 px) as the screen's first child,
@@ -398,7 +414,7 @@ void app_main(void)
             if (nvs_get_u8(nv, "pres_on", &pon) == ESP_OK) s_pres_on = pon;
             nvs_get_u16(nv, "pres_s", &s_pres_secs);
             uint8_t light, bri;
-            if (nvs_get_u8(nv, "light", &light) == ESP_OK) { s_light = light; s_theme_known = true; }
+            if (nvs_get_u8(nv, "light", &light) == ESP_OK) { s_light = light || BSP_EPAPER; s_theme_known = true; }
             if (nvs_get_u8(nv, "bri", &bri) == ESP_OK) s_boot_bri = bri;
             uint8_t nt;
             if (nvs_get_u8(nv, "night", &nt) == ESP_OK) s_night = nt;
@@ -5471,7 +5487,7 @@ static void setup_note(const char *text)   /* NULL hides it; call with the LVGL 
             lv_obj_t *l = s_setup_label = lv_label_create(s_setup);
             lv_obj_set_width(l, LV_PCT(100));
             lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-            lv_obj_set_style_text_color(l, lv_color_white(), 0);
+            lv_obj_set_style_text_color(l, BSP_EPAPER ? lv_color_black() : lv_color_white(), 0);
             lv_obj_set_style_text_font(l, &lv_font_montserrat_22, 0);
             lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_center(l);
@@ -5555,8 +5571,11 @@ static void choose_open(bool dashboards)
         lv_obj_set_style_bg_color(r, lv_color_hex(s_light ? 0xFFFFFF : 0x24282F), 0);
         lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(r, lv_color_hex(0x18BCF2), LV_STATE_PRESSED);
+        lv_obj_set_style_border_color(r, lv_color_hex(s_light ? 0x000000 : 0xFFFFFF), LV_STATE_CHECKED);
+        lv_obj_set_style_border_width(r, 3, LV_STATE_CHECKED);   /* the button-selected row */
         lv_obj_set_style_pad_hor(r, CFG_PX(10), 0);
         lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+        if (!BSP_HAS_TOUCH && i == 0) lv_obj_add_state(r, LV_STATE_CHECKED);
         lv_obj_add_event_cb(r, choose_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_t *l = lv_label_create(r);
         lv_obj_set_width(l, LV_PCT(100));
@@ -5566,6 +5585,33 @@ static void choose_open(bool dashboards)
         lv_obj_set_style_text_color(l, text, 0);
         lv_obj_center(l);
     }
+}
+
+/* Without touch the buttons drive the chooser: PWR moves the frame to the next row, BOOT picks
+ * it. The list is the chooser's second child; the selected row has LV_STATE_CHECKED. */
+static lv_obj_t *choose_list(void) { return s_choose ? lv_obj_get_child(s_choose, 1) : NULL; }
+static int choose_sel(lv_obj_t *list)
+{
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(list); i++)
+        if (lv_obj_has_state(lv_obj_get_child(list, i), LV_STATE_CHECKED)) return i;
+    return 0;
+}
+static void choose_next(void)
+{
+    lv_obj_t *list = choose_list();
+    int n = list ? lv_obj_get_child_cnt(list) : 0;
+    if (!n) return;
+    int i = choose_sel(list);
+    lv_obj_clear_state(lv_obj_get_child(list, i), LV_STATE_CHECKED);
+    lv_obj_t *r = lv_obj_get_child(list, (i + 1) % n);
+    lv_obj_add_state(r, LV_STATE_CHECKED);
+    lv_obj_scroll_to_view(r, LV_ANIM_OFF);
+}
+static void choose_pick(void)
+{
+    lv_obj_t *list = choose_list();
+    if (!list || !lv_obj_get_child_cnt(list)) return;
+    lv_event_send(lv_obj_get_child(list, choose_sel(list)), LV_EVENT_CLICKED, NULL);
 }
 
 /* Alarm keypad: one overlay for every alarm card. The digits live here until sent, then are
@@ -5753,6 +5799,7 @@ static void ui_save_u16(const char *key, uint16_t v)
 
 static void theme_set(bool light)
 {
+    if (BSP_EPAPER) light = true;     /* black on white reads best on e-paper */
     s_light = light;
     s_theme_known = true;
     ui_save_u8("light", s_light);
@@ -5767,7 +5814,7 @@ static void ha_state_changed(ha_state_t state)
 {
     if (!lvgl_port_lock(0)) return;
     if (!s_theme_pending && (state == HA_STATE_ON || state == HA_STATE_OFF)) {
-        s_light = state == HA_STATE_OFF;
+        s_light = BSP_EPAPER || state == HA_STATE_OFF;
         s_theme_known = true;
         ui_save_u8("light", s_light);
     }
@@ -5874,7 +5921,7 @@ static esp_err_t app_lvgl_init(void)
         .disp = lvgl_disp,
         .handle = touch_handle,
     };
-    lvgl_touch_indev = lvgl_port_add_touch(&touch_cfg);
+    if (touch_handle) lvgl_touch_indev = lvgl_port_add_touch(&touch_cfg);   /* none on the e-paper board */
 
     return ESP_OK;
 }
@@ -5892,11 +5939,30 @@ static void button_poll(lv_timer_t *t)
     if (down && !was_down && screen_wake()) { was_down = true; s_btn_woke = true; return; }
     if (!down && was_down && s_btn_woke) { s_btn_woke = false; was_down = false; return; }
     if (!down && was_down) {   /* act on release, not on press */
-        if (s_cfg_open) { if (s_cfg_scr != CS_HOME) cfg_back(); else cfg_slide_to(false); }
+        if (!BSP_HAS_TOUCH && s_choose) choose_pick();
+        else if (s_cfg_open) { if (s_cfg_scr != CS_HOME) cfg_back(); else cfg_slide_to(false); }
         else if (PAGE_COUNT) show_page((s_page + 1) % PAGE_COUNT);
     }
     was_down = down;
 }
+
+#ifdef BSP_BUTTON2_GPIO
+/* ---- second button (e-paper board: PWR): previous page, wrapping around; in the config
+ * panel it goes back like BOOT */
+static void button2_poll(lv_timer_t *t)
+{
+    static bool was_down = false, woke = false;
+    bool down = gpio_get_level(BSP_BUTTON2_GPIO) == 0;
+    if (down && !was_down && screen_wake()) { was_down = true; woke = true; return; }
+    if (!down && was_down && woke) { woke = false; was_down = false; return; }
+    if (!down && was_down) {
+        if (s_choose) choose_next();
+        else if (s_cfg_open) { if (s_cfg_scr != CS_HOME) cfg_back(); else cfg_slide_to(false); }
+        else if (PAGE_COUNT) show_page((s_page + PAGE_COUNT - 1) % PAGE_COUNT);
+    }
+    was_down = down;
+}
+#endif
 
 static void button_init(void)
 {
@@ -5907,6 +5973,11 @@ static void button_init(void)
     };
     gpio_config(&io);
     lv_timer_create(button_poll, 30, NULL);  /* 30 ms polling also debounces */
+#ifdef BSP_BUTTON2_GPIO
+    io.pin_bit_mask = 1ULL << BSP_BUTTON2_GPIO;
+    gpio_config(&io);
+    lv_timer_create(button2_poll, 30, NULL);
+#endif
 }
 
 /* ---- Orientation: portrait (172x320) or landscape (320x172), kept in NVS ---------- */

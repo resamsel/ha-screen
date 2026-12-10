@@ -25,6 +25,12 @@ static void add_error(const char *fmt, ...);
 #include "nvs.h"
 #include "ha_client.h"
 #include "bsp_board.h"   /* BSP_BIG_BSS */
+#ifndef BSP_HAS_BATTERY
+#define BSP_HAS_BATTERY 0
+#endif
+#if BSP_HAS_BATTERY
+#include "bsp_battery.h"
+#endif
 #include "dash_fetch.h"
 #include "cJSON.h"
 #include "icon_rule.h"
@@ -824,6 +830,24 @@ static void report_diag(void)
              "\"built\":\"%.15s %.15s\",\"idf\":\"%.31s\",\"reset_reason\":\"%s\",\"last_update\":\"%s\"}}",
              app->version, diag_name(), app->date, app->time, app->idf_ver, reset_reason_str(esp_reset_reason()), s_ota_result);
     diag_post("firmware", body);
+#if BSP_HAS_BATTERY
+    float volts; int pct;
+    if (bsp_battery_read(&volts, &pct)) {
+        snprintf(body, sizeof(body), "{\"state\":%d,\"attributes\":{\"friendly_name\":\"%s battery\","
+                 "\"unit_of_measurement\":\"%%\",\"device_class\":\"battery\",\"state_class\":\"measurement\","
+                 "\"voltage\":%.2f}}", pct, diag_name(), volts);
+        diag_post("battery", body);
+    }
+    {   /* binary_sensor, so not diag_post; "plug": on = plugged in */
+        char path[96];
+        snprintf(path, sizeof(path), "/api/states/binary_sensor.%s_usb", diag_name());
+        snprintf(body, sizeof(body), "{\"state\":\"%s\",\"attributes\":{\"friendly_name\":\"%s USB\","
+                 "\"device_class\":\"plug\",\"note\":\"on only with a USB host; a plain charger reads off\"}}",
+                 bsp_usb_connected() ? "on" : "off", diag_name());
+        s_rbuf.len = 0;
+        ha_request(HTTP_METHOD_POST, path, body, &s_rbuf);
+    }
+#endif
     report_imu();
 }
 
