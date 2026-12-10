@@ -166,6 +166,7 @@ static void ha_update_done(bool ok, bool refresh);
 static void ha_errors(const char *errors);
 static void ha_setup(const char *name_entity, const char *name);
 static void portal_shown(const char *ap);
+static volatile bool s_in_portal;   /* the setup portal is running */
 static void local_settings(ha_local_t *o);
 static bool s_busy = false;
 static bool s_pres_on = false;        /* presentation mode (see "Presentation mode") */
@@ -442,6 +443,7 @@ void app_main(void)
     bool boot_held = gpio_get_level(BUTTON_GPIO) == 0;   /* configured by button_init */
     if (prov_portal_requested() || boot_held || !prov_ready()) {
         screenshot_start();
+        s_in_portal = true;   /* a long BOOT press now leaves it (button_poll) */
         prov_portal_run(HA_PORTAL_IDLE_S, portal_shown);   /* restarts, never returns */
     }
 
@@ -5932,10 +5934,35 @@ static esp_err_t app_lvgl_init(void)
 
 static bool s_btn_woke;   /* this press woke the screen: its release does nothing */
 
+#define BUTTON_SETUP_MS 3000   /* holding BOOT this long restarts into the setup portal */
+
 static void button_poll(lv_timer_t *t)
 {
     static bool was_down = false;
+    static uint32_t down_since;
     bool down = gpio_get_level(BUTTON_GPIO) == 0;
+    if (down && !was_down) down_since = lv_tick_get();
+    static bool leaving;   /* portal: restart once BOOT is let go (held at boot = portal again) */
+    if (s_in_portal) {
+        if (leaving && !down) { ESP_LOGI(TAG, "leaving setup mode"); esp_restart(); }
+        if (down && !was_down) down_since = lv_tick_get();
+        if (down && was_down && !leaving && lv_tick_elaps(down_since) >= BUTTON_SETUP_MS) {
+            if (prov_ready()) { leaving = true; setup_note("Release the button to leave setup"); }
+            /* not set up yet: stay, the screen keeps showing how to connect */
+        }
+        was_down = down;
+        return;
+    }
+    if (down && was_down && lv_tick_elaps(down_since) >= BUTTON_SETUP_MS) {
+        ESP_LOGI(TAG, "BOOT held, restarting into setup mode");
+        setup_note("Setup mode...");
+        lv_refr_now(NULL);
+#if BSP_EPAPER
+        vTaskDelay(pdMS_TO_TICKS(2500));   /* let the panel show it before the restart */
+#endif
+        prov_request_portal("");
+        esp_restart();
+    }
     if (down && !was_down && screen_wake()) { was_down = true; s_btn_woke = true; return; }
     if (!down && was_down && s_btn_woke) { s_btn_woke = false; was_down = false; return; }
     if (!down && was_down) {   /* act on release, not on press */
