@@ -84,6 +84,8 @@
 #include "sdkconfig.h"
 #if defined(CONFIG_HA_SCREEN_BOARD_THINGPULSE_EPULSE_35)   /* each board has its own release asset */
 #define HA_OTA_ASSET         "ha-screen-thingpulse.bin"
+#elif defined(CONFIG_HA_SCREEN_BOARD_WAVESHARE_S3_EPAPER_154)
+#define HA_OTA_ASSET         "ha-screen-epaper.bin"
 #elif defined(CONFIG_HA_SCREEN_BOARD_WAVESHARE_C6_AMOLED_18)
 #define HA_OTA_ASSET         "ha-screen-amoled.bin"
 #else

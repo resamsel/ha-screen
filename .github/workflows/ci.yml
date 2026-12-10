@@ -22,7 +22,7 @@ jobs:
     container: espressif/idf:v5.3.2
     strategy:
       matrix:
-        board: [waveshare, thingpulse, amoled]
+        board: [waveshare, thingpulse, amoled, epaper]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +35,7 @@ jobs:
           case "${{ matrix.board }}" in
             thingpulse) tools/idf-thingpulse.sh build ;;
             amoled)     tools/idf-amoled.sh build ;;
+            epaper)     tools/idf-epaper.sh build ;;
             *)          idf.py build ;;
           esac
           tools/package_release.sh ${{ matrix.board }} dist

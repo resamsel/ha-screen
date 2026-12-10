@@ -4,6 +4,7 @@ menu "ha-screen"
         prompt "Board"
         default HA_SCREEN_BOARD_WAVESHARE_C6_147 if IDF_TARGET_ESP32C6
         default HA_SCREEN_BOARD_THINGPULSE_EPULSE_35 if IDF_TARGET_ESP32
+        default HA_SCREEN_BOARD_WAVESHARE_S3_EPAPER_154 if IDF_TARGET_ESP32S3
         help
             The board the firmware is built for. The default follows the target (idf.py
             set-target); the AMOLED board shares the C6 with the LCD-1.47, so its build sets it
@@ -20,6 +21,10 @@ menu "ha-screen"
         config HA_SCREEN_BOARD_THINGPULSE_EPULSE_35
             bool "ThingPulse ePulse Feather + 3.5\" display FeatherWing"
             depends on IDF_TARGET_ESP32
+
+        config HA_SCREEN_BOARD_WAVESHARE_S3_EPAPER_154
+            bool "Waveshare ESP32-S3-ePaper-1.54 (200x200 e-paper, no touch)"
+            depends on IDF_TARGET_ESP32S3
     endchoice
 
     config HA_SCREEN_GRID

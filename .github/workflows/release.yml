@@ -43,6 +43,8 @@ jobs:
           tools/package_release.sh thingpulse dist
           tools/idf-amoled.sh build
           tools/package_release.sh amoled dist
+          tools/idf-epaper.sh build
+          tools/package_release.sh epaper dist
           (cd dist && sha256sum * > SHA256SUMS)
       - name: Publish
         uses: softprops/action-gh-release@v2
