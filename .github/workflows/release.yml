@@ -46,10 +46,21 @@ jobs:
           tools/idf-epaper.sh build
           tools/package_release.sh epaper dist
           (cd dist && sha256sum * > SHA256SUMS)
-      - name: Publish
+      # Releases are immutable once published, and the action publishes a pre-release before
+      # it uploads (v0.8.0-rc.1 came out empty): upload to a draft, then publish it
+      - name: Upload to a draft
+        id: draft
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          draft: true
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS -X PATCH -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/${{ steps.draft.outputs.id }}" -d '{"draft":false}' > /dev/null
