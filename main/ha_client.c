@@ -239,13 +239,17 @@ static volatile bool s_wifi_ever;           /* got an IP since boot */
 static volatile int s_ha_last = -1;         /* last HA status: -1 no answer, 401/403 token */
 static void nowifi_fired(void *arg)
 {
-    char why[160];
+    char why[320];
     if (!s_wifi_ever)
         snprintf(why, sizeof(why), "Couldn't join the Wi-Fi \"%s\". Check its name and password.", prov_ssid());
     else if (s_ha_last == 401 || s_ha_last == 403)
         snprintf(why, sizeof(why), "Home Assistant rejected the access token.");
     else
-        snprintf(why, sizeof(why), "Couldn't reach Home Assistant at %s. Check the URL.", prov_url());
+    {
+        char urls[260];
+        prov_urls(urls, sizeof(urls));
+        snprintf(why, sizeof(why), "Couldn't reach Home Assistant at %s. Check the URL.", urls);
+    }
     ESP_LOGW(TAG, "%s Opening the setup portal.", why);
     prov_request_portal(why);
     esp_restart();
@@ -490,7 +494,14 @@ static int ha_request(esp_http_client_method_t method, const char *path, const c
     bool idempotent = strstr(path, "/toggle") == NULL;
     esp_err_t err = ESP_OK;
     int status = -1;
+    bool switched = false;
     for (int attempt = 0; attempt <= HA_HTTP_RETRIES; attempt++) {
+        /* the URL can't be reached (DNS, connect): the fallback URL, once per request
+         * (issue #125); the board stays on whichever works */
+        if (attempt && status < 0 && err == ESP_ERR_HTTP_CONNECT && !switched && prov_url_switch()) {
+            switched = true;
+            snprintf(url, sizeof(url), "%s%s", prov_url(), path);
+        }
         if (attempt) {
             ESP_LOGW(TAG, "%s: retry %d", path, attempt);
             vTaskDelay(pdMS_TO_TICKS(HA_HTTP_RETRY_MS * attempt));

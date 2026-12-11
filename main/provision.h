@@ -4,13 +4,19 @@
  * "screen_xxxxxx" (the board ID) with a web form at http://192.168.4.1) stores new values. */
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 
 void prov_load(void);            /* after nvs_flash_init, before anything below */
 bool prov_ready(void);           /* SSID and token set */
 
 const char *prov_ssid(void);
 const char *prov_pass(void);
-const char *prov_url(void);      /* no trailing slash */
+const char *prov_url(void);      /* the HA URL in use, no trailing slash */
+/* HA unreachable at prov_url(): switch to the other URL (main <-> fallback, issue #125).
+ * False when there's no fallback URL. */
+bool prov_url_switch(void);
+/* "url" or "url or fallback", for messages */
+void prov_urls(char *out, size_t n);
 const char *prov_token(void);
 const char *prov_bearer(void);   /* "Bearer <token>" */
 /* The ESPHome API encryption key (32 bytes) into out; false if none is set (plaintext) */
