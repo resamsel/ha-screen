@@ -44,7 +44,12 @@ static void button_init(void);
 #include "config.h"
 // #include "bsp_wifi.h"
 // #include "bsp_sdcard.h"
-// #include "bsp_battery.h"
+#ifndef BSP_HAS_POWER_OFF
+#define BSP_HAS_POWER_OFF 0
+#endif
+#if BSP_HAS_POWER_OFF
+#include "bsp_battery.h"   /* bsp_power_off */
+#endif
 #if BSP_HAS_IMU
 #include "bsp_qmi8658.h"
 #endif
@@ -6080,10 +6085,24 @@ static void button_poll(lv_timer_t *t)
 #ifdef BSP_BUTTON2_GPIO
 /* ---- second button (e-paper board: PWR): previous page, wrapping around; in the config
  * panel it goes back like BOOT */
+#define BUTTON_OFF_MS 3000   /* holding PWR this long turns the board off (issue #124) */
 static void button2_poll(lv_timer_t *t)
 {
     static bool was_down = false, woke = false;
+    static uint32_t down_since;
     bool down = gpio_get_level(BSP_BUTTON2_GPIO) == 0;
+    if (down && !was_down) down_since = lv_tick_get();
+#if BSP_HAS_POWER_OFF
+    if (down && was_down && lv_tick_elaps(down_since) >= BUTTON_OFF_MS) {
+        ESP_LOGI(TAG, "PWR held, turning off");
+        setup_note("Off\n\nPress PWR to turn on");
+        lv_refr_now(NULL);
+#if BSP_EPAPER
+        vTaskDelay(pdMS_TO_TICKS(2500));   /* let the panel show it */
+#endif
+        bsp_power_off();
+    }
+#endif
     if (down && !was_down) dots_show();
     if (down && !was_down && screen_wake()) { was_down = true; woke = true; return; }
     if (!down && was_down && woke) { woke = false; was_down = false; return; }

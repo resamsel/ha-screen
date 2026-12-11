@@ -16,6 +16,7 @@
 #define BSP_HAS_IMU      0
 #define BSP_HAS_TOUCH    0
 #define BSP_EPAPER       1              /* no animations, light theme only */
+#define BSP_HAS_POWER_OFF 1             /* bsp_power_off(): hold PWR (issue #124) */
 #define BSP_HAS_BATTERY  1              /* bsp_battery.h: posted as sensor.<board>_battery */
 #define BSP_HAS_SHTC3    1              /* bsp_shtc3.h: sensor.<board>_temperature, _humidity */
 #define BSP_PANEL_GAP_X  0

@@ -6,6 +6,11 @@
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_log.h"
 #include "driver/usb_serial_jtag.h"
+#include "driver/gpio.h"
+#include "esp_sleep.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "bsp_board.h"
 
 #define BAT_CHAN    ADC_CHANNEL_3
 #define BAT_EMPTY_V 3.0f
@@ -53,3 +58,20 @@ bool bsp_battery_read(float *volts, int *percent)
 }
 
 bool bsp_usb_connected(void) { return usb_serial_jtag_is_connected(); }
+
+void bsp_power_off(void)
+{
+    while (gpio_get_level(BSP_BUTTON2_GPIO) == 0) vTaskDelay(pdMS_TO_TICKS(20));   /* PWR let go */
+    vTaskDelay(pdMS_TO_TICKS(100));   /* debounce: no wake from the release */
+    ESP_LOGI(TAG, "power off");
+    gpio_set_level(BSP_PIN_VBAT_PWR, 0);
+    gpio_set_level(BSP_PIN_EPD_PWR, 1);         /* panel off: the picture stays */
+    vTaskDelay(pdMS_TO_TICKS(500));
+    /* still here: USB power. Sleep until PWR, with the power-hold kept low meanwhile */
+    ESP_LOGI(TAG, "still powered (USB): deep sleep until PWR");
+    gpio_hold_en(BSP_PIN_VBAT_PWR);
+    gpio_hold_en(BSP_PIN_EPD_PWR);
+    gpio_deep_sleep_hold_en();
+    esp_sleep_enable_ext0_wakeup(BSP_BUTTON2_GPIO, 0);
+    esp_deep_sleep_start();
+}

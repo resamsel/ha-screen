@@ -305,6 +305,8 @@ void bsp_display_init(esp_lcd_panel_io_handle_t *io_handle, esp_lcd_panel_handle
                         (1ULL << BSP_PIN_EPD_CS) | (1ULL << BSP_PIN_EPD_DC) | (1ULL << BSP_PIN_EPD_RST),
         .mode = GPIO_MODE_OUTPUT,
     };
+    gpio_hold_dis(BSP_PIN_VBAT_PWR);   /* held low through a power-off deep sleep (bsp_power_off) */
+    gpio_hold_dis(BSP_PIN_EPD_PWR);
     ESP_ERROR_CHECK(gpio_config(&out));
     gpio_set_level(BSP_PIN_VBAT_PWR, 1);
     gpio_set_level(BSP_PIN_AUDIO_PWR, 1);
