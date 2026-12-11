@@ -29,7 +29,6 @@
 #include "touchfx.h"
 #include "wx_layout.h"
 #include "ota.h"
-#include "ota_ref.h"
 #include "esp_timer.h"
 
 #include "bsp_board.h"
@@ -395,7 +394,6 @@ static void ha_pres_changed(bool on, int secs);
 static void ha_night_changed(int night, int pct, int timeout_s);
 static void ui_save_u16(const char *key, uint16_t v);
 static void ha_notify(const char *text);
-static void ha_ota(const char *ref);
 static void screen_apply(void);
 static void screen_init(void);
 static void ui_save_u8(const char *key, uint8_t v);
@@ -546,7 +544,6 @@ void app_main(void)
     ha_client_set_motion_cb(ha_motion_changed);
     ha_client_set_saver_cb(ha_saver_changed);
     ha_client_set_notify_cb(ha_notify);
-    ha_client_set_ota_cb(ha_ota);
     ha_client_set_layout_cb(ha_layout_changed);
     ha_client_set_theme_cb(ha_theme_changed);
     ha_client_set_busy_cb(ha_busy);
@@ -4645,21 +4642,6 @@ static void fw_progress(ota_state_t st, int pct, const char *msg)
     s_fw_dirty = true;
     lvgl_port_unlock();
     if (st == OTA_FAILED || st == OTA_UP_TO_DATE) ha_client_set_ota_result(msg);   /* reaches HA with the next diagnostics */
-}
-
-/* HA task: input_text.<name>_ota_version got a release tag or image URL (issue #109) */
-static void ha_ota(const char *ref)
-{
-    char url[256];
-    if (!ota_ref_url(ref, HA_OTA_ASSET, url, sizeof url)) { ha_client_set_ota_result("Refused: not a release tag or GitHub URL"); return; }
-    if (s_fw_busy || !ota_start(url, fw_progress)) { ha_client_set_ota_result("Busy: an update is already running"); return; }
-    s_fw_install = true;
-    if (lvgl_port_lock(0)) {
-        s_fw_busy = true;
-        snprintf(s_fw_msg, sizeof s_fw_msg, "Checking...");
-        s_fw_dirty = true;
-        lvgl_port_unlock();
-    }
 }
 
 /* Opening the Firmware screen looks for a new version, at most every FW_CHECK_EVERY_MS */

@@ -15,8 +15,6 @@ gcc -std=c11 -Wall -Werror -I main -I $J main/live.c $J/cJSON.c test/live_test.c
 /tmp/live_test
 gcc -std=c11 -Wall -Werror -I main main/notify.c test/notify_test.c -o /tmp/notify_test
 /tmp/notify_test
-gcc -std=c11 -Wall -Werror -I main main/ota_ref.c test/ota_ref_test.c -o /tmp/ota_ref_test
-/tmp/ota_ref_test
 gcc -std=c11 -Wall -Werror -I main main/screen.c test/screen_test.c -o /tmp/screen_test
 /tmp/screen_test
 gcc -std=gnu11 -Wall -Werror -I main main/cal_parse.c test/cal_parse_test.c -o /tmp/cal_parse_test
