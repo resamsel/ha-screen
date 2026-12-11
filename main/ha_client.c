@@ -182,9 +182,7 @@ static ha_nav_cb_t s_nav_cb;
 void ha_client_set_nav_cb(ha_nav_cb_t cb) { s_nav_cb = cb; }
 static ha_notify_cb_t s_notify_cb;
 void ha_client_set_notify_cb(ha_notify_cb_t cb) { s_notify_cb = cb; }
-static ha_notify_cb_t s_ota_cb;
 static char s_ota_result[64];
-void ha_client_set_ota_cb(ha_notify_cb_t cb) { s_ota_cb = cb; }
 void ha_client_set_ota_result(const char *msg) { snprintf(s_ota_result, sizeof(s_ota_result), "%s", msg ? msg : ""); }
 static char s_nav_dash[32], s_nav_view[32];
 static bool s_nav_dash_ok, s_nav_view_ok;
