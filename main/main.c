@@ -12,6 +12,10 @@
 #include "nvs_flash.h"
 
 #include "esp_lvgl_port.h"
+#if CONFIG_PM_ENABLE
+#include "esp_pm.h"
+#include "esp_sleep.h"
+#endif
 
 #include "bsp_display.h"
 #include "bsp_touch.h"
@@ -441,6 +445,13 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+#if CONFIG_PM_ENABLE && BSP_EPAPER
+    /* #114: scale the CPU down and light-sleep between LVGL timers; Wi-Fi stays
+     * in modem power save, so the board stays connected to HA. */
+    const esp_pm_config_t pm = { .max_freq_mhz = 160, .min_freq_mhz = 40, .light_sleep_enable = true };
+    esp_err_t pm_err = esp_pm_configure(&pm);
+    if (pm_err != ESP_OK) ESP_LOGW(TAG, "power management: %s", esp_err_to_name(pm_err));
+#endif
     icons_init();
     ota_boot();   /* a freshly updated image is confirmed once it has run a while */
 
@@ -6115,6 +6126,19 @@ static void button2_poll(lv_timer_t *t)
 }
 #endif
 
+/* #114: light sleep switches every pin to its sleep setup (input and pull-up off), so a
+ * button kept its normal setup and a press wakes the chip at once */
+static void button_keep_awake(gpio_num_t pin)
+{
+#if CONFIG_PM_ENABLE
+    gpio_sleep_sel_dis(pin);
+    gpio_wakeup_enable(pin, GPIO_INTR_LOW_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+#else
+    (void)pin;
+#endif
+}
+
 static void button_init(void)
 {
     gpio_config_t io = {
@@ -6123,10 +6147,12 @@ static void button_init(void)
         .pull_up_en = GPIO_PULLUP_ENABLE,
     };
     gpio_config(&io);
+    button_keep_awake(BUTTON_GPIO);
     lv_timer_create(button_poll, 30, NULL);  /* 30 ms polling also debounces */
 #ifdef BSP_BUTTON2_GPIO
     io.pin_bit_mask = 1ULL << BSP_BUTTON2_GPIO;
     gpio_config(&io);
+    button_keep_awake(BSP_BUTTON2_GPIO);
     lv_timer_create(button2_poll, 30, NULL);
 #endif
 }
