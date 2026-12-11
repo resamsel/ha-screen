@@ -1351,7 +1351,7 @@ static void ha_picture_changed(int page, int row, uint16_t *px, int w, int h, in
 
 /* ---- Weather cards (weather-forecast: current weather, and the forecast below it when the
  * card has show_forecast: true and the block is tall enough) ---- */
-#define FC_H    72                        /* forecast row: time, icon, high, low */
+#define FC_H    80                        /* forecast row: time, icon, high, low */
 #define FC_MAX  5                         /* at most this many forecast columns */
 #define FC_SIDE 12                        /* margin left and right of the forecast row */
 #define FC_TOP  8                         /* the current weather sits this much lower with a forecast */
@@ -1691,6 +1691,15 @@ static void wx_place(int pg, int i)
     }
 }
 
+/* "21.6" -> "22" (issue #127: decimals take room); non-numbers stay as they are */
+static void wx_round(const char *in, char *out, size_t n)
+{
+    char *end;
+    float v = strtof(in, &end);
+    if (end == in) snprintf(out, n, "%s", in);
+    else snprintf(out, n, "%d", (int)lroundf(v));
+}
+
 static void ha_weather_changed(int page, int row, const char *cond, const char *temp, const char *unit,
                                const char *hum, const char *name)
 {
@@ -1703,8 +1712,12 @@ static void ha_weather_changed(int page, int row, const char *cond, const char *
     lv_label_set_text(s_wx_cond[page][row], text);
     saver_weather(page * LAYOUT_MAX_ROWS + row, text, temp, unit);
     if (name) lv_label_set_text(s_wx_name[page][row], name);
-    lv_label_set_text(s_wx_temp[page][row], temp[0] ? temp : "--");
-    lv_label_set_text(s_wx_unit[page][row], unit);
+    char t[16];
+    wx_round(temp, t, sizeof t);          /* whole degrees (issue #127) */
+    lv_label_set_text(s_wx_temp[page][row], t[0] ? t : "--");
+    /* a live update can come without temperature_unit: keep the last one, else assume °C */
+    if (unit[0]) lv_label_set_text(s_wx_unit[page][row], unit);
+    else if (!lv_label_get_text(s_wx_unit[page][row])[0]) lv_label_set_text(s_wx_unit[page][row], "°C");
     if (hum[0]) lv_label_set_text_fmt(s_wx_hum[page][row], LV_SYMBOL_TINT " %s%%", hum);   /* drop */
     else lv_label_set_text(s_wx_hum[page][row], "");
     if (strcmp(s_wx_last[page][row], cond)) {
@@ -1716,6 +1729,7 @@ static void ha_weather_changed(int page, int row, const char *cond, const char *
 }
 
 /* Forecast columns: as many as fit (at least FC_COLW wide each), drawn from s_fc_data */
+
 static void wx_draw_forecast(int pg, int i)
 {
     lv_obj_t *fb = s_fc_box[pg][i];
@@ -1725,27 +1739,26 @@ static void wx_draw_forecast(int pg, int i)
     if (!d || d->n <= 0) return;
     const wx_geom_t *g = &s_wx_geom[pg][i];
     /* rows: day/time at the top, low at the bottom, high above it, the icon centred in between */
-    static const lv_font_t *const DAY[] = { &lv_font_latin_12, &lv_font_latin_16, &lv_font_latin_22 };
-    static const lv_font_t *const HI[] = { &lv_font_latin_16, &lv_font_latin_22, &lv_font_latin_28 };
+    static const lv_font_t *const DAY[] = { &lv_font_latin_16, &lv_font_latin_22, &lv_font_latin_28 };
+    static const lv_font_t *const LO[] = { &lv_font_latin_12, &lv_font_latin_16, &lv_font_latin_22 };
+    static const lv_font_t *const HI[] = { &lv_font_latin_22, &lv_font_latin_28, &lv_font_latin_36 };
     int tier = g->big ? g->fc_big_text : 0;
-    const lv_font_t *f_day = DAY[tier], *f_hi = HI[tier], *f_lo = f_day;
+    const lv_font_t *f_day = DAY[tier], *f_hi = HI[tier], *f_lo = LO[tier];
     int colw = FC_COLW;
-    if (g->big) {                         /* wide enough for the icon, "-88°" and "88:88" */
+    {                                     /* wide enough for the icon, "-88°" and "88:88" */
         lv_point_t a, b;
         lv_txt_get_size(&a, "-88°", f_hi, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         lv_txt_get_size(&b, "88:88", f_day, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        colw = LV_MAX(LV_MAX(g->fc_colw, FC_COLW), LV_MAX(a.x, b.x) + 8);
+        colw = LV_MAX(LV_MAX(g->big ? g->fc_colw : 0, FC_COLW), LV_MAX(a.x, b.x) + 8);
     }
     int w = lv_obj_get_width(fb) - 2 * FC_SIDE, cols = LV_MIN(LV_MIN(d->n, FC_MAX), LV_MAX(w / colw, 1)), cw = w / cols;
     lv_color_t fg = COL_MAIN(s_light), sec = COL_SEC(s_light);
-    int y_icon = 15, y_hi = 42, y_lo = 58, ics = 26;
-    if (g->big) {
-        int fh = lv_obj_get_height(fb), dh = lv_font_get_line_height(f_day);
-        y_lo = fh - lv_font_get_line_height(f_lo);
-        y_hi = y_lo - lv_font_get_line_height(f_hi) + 2;
-        ics = LV_MIN(g->fc_icon, y_hi - dh - 2) & ~1;
-        y_icon = dh + (y_hi - dh - ics) / 2;
-    }
+    /* bottom up: low, high above it, the icon in what's left under the day/time */
+    int fh = lv_obj_get_height(fb), dh = lv_font_get_line_height(f_day);
+    int y_lo = fh - lv_font_get_line_height(f_lo);
+    int y_hi = y_lo - lv_font_get_line_height(f_hi) + 2;
+    int ics = LV_MIN(g->big ? g->fc_icon : 26, y_hi - dh - 2) & ~1;
+    int y_icon = dh + (y_hi - dh - ics) / 2;
     for (int k = 0; k < cols; k++) {
         const ha_forecast_t *f = &d->f[k];
         int x = FC_SIDE + k * cw;
@@ -1768,8 +1781,11 @@ static void wx_draw_forecast(int pg, int i)
         lv_obj_set_pos(ic, x + (cw - ics) / 2, y_icon);
         wx_draw_icon(ic, ics, f->cond);
         lv_obj_t *hi = lv_label_create(fb), *lo = lv_label_create(fb);
-        lv_label_set_text_fmt(hi, "%s°", f->hi[0] ? f->hi : "--");
-        if (f->lo[0]) lv_label_set_text_fmt(lo, "%s°", f->lo);
+        char t[16];
+        wx_round(f->hi, t, sizeof t);
+        lv_label_set_text_fmt(hi, "%s°", t[0] ? t : "--");
+        wx_round(f->lo, t, sizeof t);
+        if (t[0]) lv_label_set_text_fmt(lo, "%s°", t);
         else lv_label_set_text(lo, "");
         lv_obj_set_style_text_font(hi, f_hi, 0);
         lv_obj_set_style_text_font(lo, f_lo, 0);
