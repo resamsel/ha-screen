@@ -2,7 +2,8 @@
 
 ha-screen is ESP-IDF firmware (C, LVGL 8, FreeRTOS) that turns a small touch display into a
 Home Assistant dashboard. The pages are not configured on the board: they are read from an HA
-dashboard view, and the board's own settings live in HA helpers (`input_*`) it creates itself.
+dashboard view. The board keeps its own settings, and HA sees and changes them as the entities of
+an ESPHome device (`esphome_api.c`, the ESPHome native API on port 6053).
 
 ## Overview
 
@@ -10,8 +11,8 @@ dashboard view, and the board's own settings live in HA helpers (`input_*`) it c
 flowchart TB
     subgraph HA["Home Assistant"]
         REST["REST API<br/>/api/states, /api/services,<br/>/api/history, /api/template,<br/>camera_proxy / image_proxy"]
-        WS["WebSocket API<br/>lovelace/config, subscribe_entities,<br/>recorder/statistics, frontend/get_icons,<br/>get_themes, input_*/create"]
-        HELP[("Board helpers<br/>input_text.screen_xxxxxx<br/>input_boolean / input_number /<br/>input_text.&lt;name&gt;_*")]
+        WS["WebSocket API<br/>lovelace/config, subscribe_entities,<br/>recorder/statistics, frontend/get_icons,<br/>get_themes"]
+        ESPH["ESPHome integration<br/>the board as a device:<br/>switch / number / select / text / update"]
     end
     GH["GitHub Releases<br/>ha-screen*.bin, mdi_icons.bin"]
     PHONE["Phone / laptop<br/>(setup portal)"]
@@ -21,7 +22,7 @@ flowchart TB
         APP["main.c<br/>app_main, LVGL UI: pages, cards,<br/>config panel, gestures, night mode,<br/>screensaver, notifications"]
 
         subgraph HATASK["HA task (ha_client.c)"]
-            CLIENT["ha_client<br/>polling, live websocket,<br/>service calls, helper sync"]
+            CLIENT["ha_client<br/>polling, live websocket,<br/>service calls"]
             DASH["dash_fetch<br/>websocket sessions"]
         end
 
@@ -32,6 +33,7 @@ flowchart TB
             MISC["cal_parse · curve · names ·<br/>notify · theme · screen ·<br/>icon_rule · imu · tz"]
         end
 
+        EAPI["esphome_api<br/>native API server :6053,<br/>settings as entities"]
         PROV["provision<br/>NVS settings, AP + web form,<br/>captive DNS task"]
         OTA["ota<br/>check task, update mode,<br/>rollback confirm"]
         STORE["cache_store / layout_store<br/>last layout + card data"]
@@ -59,7 +61,8 @@ flowchart TB
     CLIENT <-->|HTTP| REST
     CLIENT <-->|live events,<br/>service calls| WS
     DASH <--> WS
-    CLIENT <-->|read / create / set| HELP
+    EAPI <-->|settings, states,<br/>update| ESPH
+    EAPI <-->|settings| APP
     OTA -->|HTTPS download| GH
     PHONE -->|http://192.168.4.1| PROV
 
@@ -97,7 +100,7 @@ sequenceDiagram
     end
     Boot->>UI: build screen from cached layout + data (cache partition)
     Boot->>HAT: ha_client_start(callbacks)
-    HAT->>HA: lovelace/config (dashboard view), helpers, theme, icons
+    HAT->>HA: lovelace/config (dashboard view), theme, icons
     HAT->>UI: layout_cb → rebuild pages
     HAT->>HA: subscribe_entities (websocket)
     loop live
