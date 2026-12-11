@@ -214,6 +214,16 @@ static int s_ha_page = -1;            /* page as the page helper last had it (0-
 /* Status icons: [0] on the main screen, [1] on the config panel */
 static lv_obj_t *s_wifi_icon[2];
 static lv_obj_t *s_ha_icon[2];
+#ifndef BSP_HAS_BATTERY
+#define BSP_HAS_BATTERY 0
+#endif
+#if BSP_HAS_BATTERY
+#include "bsp_battery.h"
+#endif
+static lv_obj_t *s_bat_icon[2];   /* battery %, left of the Wi-Fi icon (issue #119) */
+static int s_bat_pct = -1;        /* last shown %, in 5 % steps; -1 = no battery */
+static void status_icons_update(void);
+static void title_update(void);
 
 /* Rounded screen corners: 0 on boards without them (see graph_block) */
 #ifndef BSP_HAS_TOUCH
@@ -236,6 +246,11 @@ static lv_obj_t *s_ha_icon[2];
 #define STATUS_PAD (BSP_CORNER_PAD / 2)       /* the row's extra inset from the sides: the bar's
                                               * middle is lower than the corners' worst part */
 
+/* the HA dot's distance from the right edge, and the gap between the status icons: tighter on
+ * the small e-paper screen */
+#define STATUS_EDGE (BSP_EPAPER ? 4 : 10)
+#define STATUS_GAP  (BSP_EPAPER ? 4 : 6)
+
 /* Wi-Fi symbol + HA dot in the top right corner of `parent` */
 static void create_status_icons(lv_obj_t *parent, int set)
 {
@@ -245,14 +260,58 @@ static void create_status_icons(lv_obj_t *parent, int set)
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
     lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(dot, LV_ALIGN_TOP_RIGHT, -10 - STATUS_PAD, STATUS_MID - 5);
+    lv_obj_align(dot, LV_ALIGN_TOP_RIGHT, -STATUS_EDGE - STATUS_PAD, STATUS_MID - 5);
     lv_obj_t *wifi = lv_label_create(parent);
     lv_label_set_text(wifi, LV_SYMBOL_WIFI);
     lv_obj_set_style_text_font(wifi, &lv_font_latin_14, 0);
-    lv_obj_align_to(wifi, dot, LV_ALIGN_OUT_LEFT_MID, -6, 0);
+#if BSP_EPAPER
+    /* e-paper: no HA dot (its pulsing grey barely shows); the Wi-Fi icon takes its place */
+    lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_align(wifi, LV_ALIGN_TOP_RIGHT, -STATUS_EDGE - STATUS_PAD, 0);
+    lv_obj_update_layout(wifi);
+    lv_obj_set_y(wifi, STATUS_MID - lv_obj_get_height(wifi) / 2);
+#else
+    lv_obj_align_to(wifi, dot, LV_ALIGN_OUT_LEFT_MID, -STATUS_GAP, 0);
+#endif
     s_ha_icon[set] = dot;
     s_wifi_icon[set] = wifi;
+#if BSP_HAS_BATTERY
+    lv_obj_t *bat = lv_label_create(parent);
+    lv_label_set_text(bat, "");
+    lv_obj_set_style_text_font(bat, &lv_font_latin_14, 0);
+    lv_obj_align_to(bat, wifi, LV_ALIGN_OUT_LEFT_MID, -STATUS_GAP, 0);
+    lv_obj_add_flag(bat, LV_OBJ_FLAG_HIDDEN);
+    s_bat_icon[set] = bat;
+    s_bat_pct = -2;   /* new labels: shown on the next update */
+#endif
 }
+
+#if BSP_HAS_BATTERY
+/* Battery level in the status line, while a battery is connected. Kept in 5 % steps so an
+ * e-paper screen isn't redrawn for ADC noise. LVGL task. */
+#define BAT_PRESENT_V 2.5f   /* below: no battery on the connector */
+static void battery_update(void)
+{
+    float v; int pct;
+    int shown = bsp_battery_read(&v, &pct) && v >= BAT_PRESENT_V ? (pct + 2) / 5 * 5 : -1;
+    if (shown == s_bat_pct) return;
+    s_bat_pct = shown;
+    for (int i = 0; i < 2; i++) {
+        if (!s_bat_icon[i]) continue;
+        if (shown < 0) { lv_obj_add_flag(s_bat_icon[i], LV_OBJ_FLAG_HIDDEN); continue; }
+        lv_label_set_text_fmt(s_bat_icon[i], "%d%%", shown);
+        /* its width changed: line its right edge up with the Wi-Fi icon again */
+        lv_obj_update_layout(s_bat_icon[i]);
+        lv_obj_align_to(s_bat_icon[i], s_wifi_icon[i], LV_ALIGN_OUT_LEFT_MID, -STATUS_GAP, 0);
+        lv_obj_set_style_text_color(s_bat_icon[i], lv_color_hex(shown <= 10 ? (s_light ? 0x8E0E0E : 0xE74C3C)
+                                                                 : (s_light ? 0x2B2E33 : 0x8A8F98)), 0);
+        if (i == 0) lv_obj_clear_flag(s_bat_icon[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    title_update();   /* the title makes room for the % */
+    status_icons_update();
+}
+static void battery_timer_cb(lv_timer_t *t) { (void)t; battery_update(); }
+#endif
 static bool s_landscape = false;   /* orientation, kept in NVS */
 static uint8_t s_rot = 0;          /* display rotation (lv_disp_rot_t: 0, 90, 180, 270), kept in NVS */
 static bool s_auto_rot = false;    /* follow the board's physical orientation (IMU), kept in NVS */
@@ -441,6 +500,9 @@ void app_main(void)
         imu_init(i2c_bus_handle);
         lv_timer_create(settle_poll, 200, NULL);
         lv_timer_create(fps_apply, 250, NULL);
+#if BSP_HAS_BATTERY
+        lv_timer_create(battery_timer_cb, 60000, NULL);
+#endif
         screen_init();   /* sets the backlight */
         lvgl_port_unlock();
     }
@@ -622,6 +684,8 @@ static void status_icons_update(void)
     bool ha = s_dots_on || !s_status_quiet, wifi = s_dots_on || !s_wifi_quiet;   /* refresh: HA dot only */
     fade_obj(s_wifi_icon[0], wifi ? LV_OPA_COVER : LV_OPA_TRANSP, wifi ? 200 : 600);
     fade_obj(s_ha_icon[0], ha ? LV_OPA_COVER : LV_OPA_TRANSP, ha ? 200 : 600);
+    bool bat = s_dots_on || (s_bat_pct >= 0 && s_bat_pct <= 10);   /* low battery: stays */
+    fade_obj(s_bat_icon[0], bat ? LV_OPA_COVER : LV_OPA_TRANSP, bat ? 200 : 600);
 }
 
 static void dots_timer_cb(lv_timer_t *t)
@@ -756,7 +820,11 @@ static void title_update(void)
         } else lv_obj_add_flag(s_title_icon, LV_OBJ_FLAG_HIDDEN);
     }
     lv_obj_set_pos(s_page_title, x, STATUS_MID - lv_font_latin_16.line_height / 2);   /* centred on the status icons */
-    lv_obj_set_width(s_page_title, SCR_W - x - 52 - STATUS_PAD);   /* short of the Wi-Fi icon and HA dot */
+    /* short of the status icons: the battery %, else the Wi-Fi icon (and the HA dot) */
+    lv_obj_t *left = s_bat_pct >= 0 && s_bat_icon[0] ? s_bat_icon[0] : s_wifi_icon[0];
+    lv_coord_t right = SCR_W - 52 - STATUS_PAD;
+    if (left) { lv_obj_update_layout(left); right = lv_obj_get_x(left) - 6; }
+    lv_obj_set_width(s_page_title, right - x);
 }
 
 /* The two text colours of the cards: MAIN for values, SEC for everything around them
@@ -3135,7 +3203,7 @@ static void apply_temp_theme(bool light)
                 if (s_gl_state[pg][i]) lv_obj_set_style_text_color(s_gl_state[pg][i], val, 0);
             }
         }
-    if (s_status_bg) lv_obj_set_style_bg_color(s_status_bg, lv_color_hex(light ? 0xEEF1F4 : 0x14181C), 0);
+    if (s_status_bg) lv_obj_set_style_bg_color(s_status_bg, BSP_EPAPER ? lv_color_white() : lv_color_hex(light ? 0xEEF1F4 : 0x14181C), 0);
     if (s_title_icon) lv_obj_set_style_img_recolor(s_title_icon, val, 0);
     /* weather cards: text colours and the icon (its shapes are coloured per theme) */
     for (int pg = 0; pg < PAGE_COUNT; pg++)
@@ -3684,8 +3752,9 @@ static void create_pages(lv_obj_t *scr)
     lv_obj_remove_style_all(s_status_bg);
     lv_obj_clear_flag(s_status_bg, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_size(s_status_bg, SCR_W, STATUS_H + 4);
-    lv_obj_set_style_bg_opa(s_status_bg, LV_OPA_40, 0);   /* 60 % transparent */
-    lv_obj_set_style_bg_color(s_status_bg, lv_color_hex(s_light ? 0xEEF1F4 : 0x14181C), 0);
+    /* 60 % transparent; e-paper: plain white, as it can't blend */
+    lv_obj_set_style_bg_opa(s_status_bg, BSP_EPAPER ? LV_OPA_COVER : LV_OPA_40, 0);
+    lv_obj_set_style_bg_color(s_status_bg, BSP_EPAPER ? lv_color_white() : lv_color_hex(s_light ? 0xEEF1F4 : 0x14181C), 0);
     s_page_title = lv_label_create(scr);
     lv_obj_set_style_text_font(s_page_title, &lv_font_latin_16, 0);
     lv_label_set_long_mode(s_page_title, LV_LABEL_LONG_DOT);   /* ends in "..." when too long */
@@ -5034,10 +5103,10 @@ static void cfg_build(void)
     /* The status icons show on the list; detail screens give their room to the title.
      * A title still too long gets a smaller font. */
     bool home = s_cfg_scr == CS_HOME;
-    lv_obj_t *icons[] = {s_wifi_icon[1], s_ha_icon[1]};
-    for (int i = 0; i < 2; i++)
+    lv_obj_t *icons[] = {s_wifi_icon[1], s_ha_icon[1], s_bat_pct >= 0 ? s_bat_icon[1] : NULL};
+    for (int i = 0; i < 3; i++)
         if (icons[i]) { if (home) lv_obj_clear_flag(icons[i], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(icons[i], LV_OBJ_FLAG_HIDDEN); }
-    const lv_coord_t room = CFG_W - 20 - (home ? 44 : 0);
+    const lv_coord_t room = CFG_W - 20 - (home ? (s_bat_pct >= 0 ? 100 : 44) : 0);
     lv_point_t ts;
     lv_txt_get_size(&ts, lv_label_get_text(s_cfg_title), &CFG_F20, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     const lv_font_t *tf = ts.x > room ? &CFG_F16 : &CFG_F20;
@@ -5265,6 +5334,7 @@ static void create_ui(void)
     s_page_title = s_title_icon = s_status_bg = NULL;
     s_dots_box = NULL;                    /* deleted with the screen: don't touch them */
     s_wifi_icon[0] = s_ha_icon[0] = s_wifi_icon[1] = s_ha_icon[1] = NULL;
+    s_bat_icon[0] = s_bat_icon[1] = NULL;
     pic_free_all();
     /* back on the page shown before the reboot, once there are pages */
     if (s_boot_page >= 0 && PAGE_COUNT) { s_page = s_boot_page; s_boot_page = -1; }
@@ -5354,6 +5424,9 @@ static void create_ui(void)
 
     /* Status icons on the panel too, since the panel covers the main screen's */
     create_status_icons(s_cfg, 1);
+#if BSP_HAS_BATTERY
+    battery_update();
+#endif
     show_status(HA_STATE_OFFLINE);
     apply_panel_theme(s_light);
     cfg_build();
@@ -5993,6 +6066,7 @@ static void button_poll(lv_timer_t *t)
         prov_request_portal("");
         esp_restart();
     }
+    if (down && !was_down) dots_show();   /* a press shows the status line for a while */
     if (down && !was_down && screen_wake()) { was_down = true; s_btn_woke = true; return; }
     if (!down && was_down && s_btn_woke) { s_btn_woke = false; was_down = false; return; }
     if (!down && was_down) {   /* act on release, not on press */
@@ -6010,6 +6084,7 @@ static void button2_poll(lv_timer_t *t)
 {
     static bool was_down = false, woke = false;
     bool down = gpio_get_level(BSP_BUTTON2_GPIO) == 0;
+    if (down && !was_down) dots_show();
     if (down && !was_down && screen_wake()) { was_down = true; woke = true; return; }
     if (!down && was_down && woke) { woke = false; was_down = false; return; }
     if (!down && was_down) {
