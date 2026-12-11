@@ -5,6 +5,8 @@
 #include "esp_attr.h"
 
 #define BSP_BOARD_NAME   "thingpulse_epulse_35"
+#define BSP_MANUFACTURER "ThingPulse"    /* HA device page (issue #122) */
+#define BSP_MODEL        "ePulse Feather 3in5 FeatherWing"   /* no '.': HA splits project_name at it */
 #define BSP_H_RES        320            /* native portrait (ILI9488) */
 #define BSP_V_RES        480
 #define BSP_DRAW_LINES   40             /* LVGL draw buffer height */

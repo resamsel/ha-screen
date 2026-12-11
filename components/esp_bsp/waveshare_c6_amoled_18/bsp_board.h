@@ -4,6 +4,8 @@
 #include "driver/gpio.h"
 
 #define BSP_BOARD_NAME   "waveshare_c6_amoled_18"
+#define BSP_MANUFACTURER "Waveshare"    /* HA device page (issue #122) */
+#define BSP_MODEL        "ESP32-C6-Touch-AMOLED-1in8"   /* no '.': HA splits project_name at it */
 #define BSP_H_RES        368            /* native portrait */
 #define BSP_V_RES        448
 #define BSP_DRAW_LINES   20             /* LVGL draw buffer height (even: the panel takes even areas; small: no PSRAM) */
