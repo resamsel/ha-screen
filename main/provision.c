@@ -34,6 +34,8 @@ static const char *TAG = "prov";
 #define NS "prov"
 
 static char s_ssid[33], s_pass[65], s_url[128], s_token[300], s_bearer[310];
+static char s_url2[128];    /* fallback HA URL (issue #125), "" = none */
+static int s_url_i;         /* the URL in use: 0 = s_url, 1 = s_url2 */
 static char s_apikey[48];   /* ESPHome API encryption key, base64 of 32 bytes; "" = plaintext */
 
 static void load_key(nvs_handle_t h, bool open, const char *key, char *dst, size_t n, const char *def)
@@ -49,18 +51,32 @@ void prov_load(void)
     load_key(h, open, "ssid", s_ssid, sizeof(s_ssid), WIFI_SSID);
     load_key(h, open, "pass", s_pass, sizeof(s_pass), WIFI_PASS);
     load_key(h, open, "url", s_url, sizeof(s_url), HA_URL_DEFAULT);
+    load_key(h, open, "url2", s_url2, sizeof(s_url2), "");
     load_key(h, open, "token", s_token, sizeof(s_token), HA_TOKEN);
     load_key(h, open, "apikey", s_apikey, sizeof(s_apikey), "");
     if (open) nvs_close(h);
     size_t l = strlen(s_url);
     while (l && s_url[l - 1] == '/') s_url[--l] = 0;
+    l = strlen(s_url2);
+    while (l && s_url2[l - 1] == '/') s_url2[--l] = 0;
     snprintf(s_bearer, sizeof(s_bearer), "Bearer %s", s_token);
 }
 
 bool prov_ready(void) { return s_ssid[0] && s_token[0] && s_url[0]; }
 const char *prov_ssid(void) { return s_ssid; }
 const char *prov_pass(void) { return s_pass; }
-const char *prov_url(void) { return s_url; }
+const char *prov_url(void) { return s_url_i && s_url2[0] ? s_url2 : s_url; }
+bool prov_url_switch(void)
+{
+    if (!s_url2[0]) return false;
+    s_url_i = !s_url_i;
+    ESP_LOGW(TAG, "Home Assistant unreachable, trying %s", prov_url());
+    return true;
+}
+void prov_urls(char *out, size_t n)
+{
+    snprintf(out, n, s_url2[0] ? "%s or %s" : "%s", s_url, s_url2);
+}
 const char *prov_token(void) { return s_token; }
 const char *prov_bearer(void) { return s_bearer; }
 
@@ -76,7 +92,7 @@ static bool key_decode(const char *b64, uint8_t out[32])
 
 bool prov_api_key(uint8_t out[32]) { return key_decode(s_apikey, out); }
 
-static char s_reason[160];             /* why the portal opened ("" = asked for / first boot) */
+static char s_reason[320];             /* why the portal opened ("" = asked for / first boot) */
 
 void prov_request_portal(const char *reason)
 {
@@ -172,11 +188,12 @@ static void chunk(httpd_req_t *req, const char *s)
 static esp_err_t form_get(httpd_req_t *req)
 {
     s_last_activity = esp_timer_get_time();
-    char ssid[200], url[400], name[200], raw[32];
+    char ssid[200], url[400], url2[400], name[200], raw[32];
     name_get(raw, sizeof(raw));
     html_escape(name, sizeof(name), raw);
     html_escape(ssid, sizeof(ssid), s_ssid);
     html_escape(url, sizeof(url), s_url);
+    html_escape(url2, sizeof(url2), s_url2);
     httpd_resp_set_type(req, "text/html");
     chunk(req,
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -200,7 +217,10 @@ static esp_err_t form_get(httpd_req_t *req)
     chunk(req, s_pass[0] ? "unchanged" : "");
     chunk(req, "\"></label><label>Home Assistant URL<input name=url autocapitalize=none autocorrect=off spellcheck=false type=url maxlength=127 required value=\"");
     chunk(req, url);
-    chunk(req, "\"></label><label>Long-lived access token<input name=token autocapitalize=none autocorrect=off spellcheck=false maxlength=299 placeholder=\"");
+    chunk(req, "\"></label><label>Fallback URL<input name=url2 autocapitalize=none autocorrect=off spellcheck=false type=url maxlength=127 placeholder=\"optional, e.g. https://example.ui.nabu.casa\" value=\"");
+    chunk(req, url2);
+    chunk(req, "\"></label><small>Used while the first URL can't be reached, e.g. homeassistant.local away from home.</small>"
+               "<label>Long-lived access token<input name=token autocapitalize=none autocorrect=off spellcheck=false maxlength=299 placeholder=\"");
     chunk(req, s_token[0] ? "unchanged" : "HA > profile > Security");
     chunk(req, "\"></label><label>ESPHome API encryption key<input name=apikey id=apikey autocapitalize=none autocorrect=off spellcheck=false maxlength=44 placeholder=\"empty: no encryption\" value=\"");
     chunk(req, s_apikey);    /* shown: HA asks for it when it adds the board */
@@ -246,11 +266,12 @@ static esp_err_t form_post(httpd_req_t *req)
         if (r <= 0) { free(body); return ESP_FAIL; }
         got += r;
     }
-    char name[32] = "", ssid[33] = "", pass[65] = "", url[128] = "", token[300] = "", apikey[64] = "";
+    char name[32] = "", ssid[33] = "", pass[65] = "", url[128] = "", url2[128] = "", token[300] = "", apikey[64] = "";
     form_value(body, "name", name, sizeof(name));
     form_value(body, "ssid", ssid, sizeof(ssid));
     form_value(body, "pass", pass, sizeof(pass));
     form_value(body, "url", url, sizeof(url));
+    form_value(body, "url2", url2, sizeof(url2));
     form_value(body, "token", token, sizeof(token));
     form_value(body, "apikey", apikey, sizeof(apikey));
     free(body);
@@ -259,6 +280,10 @@ static esp_err_t form_post(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The encryption key must be 32 bytes in base64 (44 characters), or empty");
     size_t ul = strlen(url);
     while (ul && url[ul - 1] == '/') url[--ul] = 0;
+    ul = strlen(url2);
+    while (ul && url2[ul - 1] == '/') url2[--ul] = 0;
+    if (url2[0] && strncmp(url2, "http", 4))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "The fallback URL must start with http:// or https://, or be empty");
     if (!name[0] || !ssid[0] || strncmp(url, "http", 4) || (!token[0] && !s_token[0]))
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Device name, Wi-Fi name, URL (http:// or https://) and token are required");
     nvs_handle_t h;
@@ -269,6 +294,7 @@ static esp_err_t form_post(httpd_req_t *req)
     nvs_set_str(h, "ssid", ssid);
     if (pass[0] || !same_net) nvs_set_str(h, "pass", pass);
     nvs_set_str(h, "url", url);
+    nvs_set_str(h, "url2", url2);
     if (token[0]) nvs_set_str(h, "token", token);
     nvs_set_str(h, "apikey", apikey);   /* empty: plaintext */
     nvs_commit(h);
