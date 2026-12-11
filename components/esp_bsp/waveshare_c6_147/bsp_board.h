@@ -3,6 +3,8 @@
 #include "driver/gpio.h"
 
 #define BSP_BOARD_NAME   "waveshare_c6_147"
+#define BSP_MANUFACTURER "Waveshare"    /* HA device page (issue #122) */
+#define BSP_MODEL        "ESP32-C6-Touch-LCD-1in47"   /* no '.': HA splits project_name at it */
 #define BSP_H_RES        172            /* native portrait */
 #define BSP_V_RES        320
 #define BSP_DRAW_LINES   50             /* LVGL draw buffer height */

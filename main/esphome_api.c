@@ -313,6 +313,9 @@ static bool send_hello(void)
     return send_msg(MSG_HELLO_RESP, &p);
 }
 
+/* HA's ESPHome integration takes manufacturer and model from project_name ("maker.model") */
+#define PROJECT_NAME BSP_MANUFACTURER "." BSP_MODEL
+
 static bool send_device_info(void)
 {
     const esp_app_desc_t *app = esp_app_get_description();
@@ -323,10 +326,10 @@ static bool send_device_info(void)
     pb_str(&p, 3, s_mac_str);
     pb_str(&p, 4, ESPHOME_COMPAT_VERSION);
     pb_str(&p, 5, built);
-    pb_str(&p, 6, BSP_BOARD_NAME);
-    pb_str(&p, 8, "resamsel.ha-screen");      /* project_name: HA shows it with the version */
+    pb_str(&p, 6, BSP_MODEL);
+    pb_str(&p, 8, PROJECT_NAME);               /* HA: manufacturer.model, and the version with it */
     pb_str(&p, 9, app->version);
-    pb_str(&p, 12, "ha-screen");
+    pb_str(&p, 12, BSP_MANUFACTURER);
     pb_str(&p, 13, ha_client_board_name());
     pb_bool(&p, 19, s_noise);                  /* api_encryption_supported */
     return send_msg(MSG_DEVICE_INFO_RESP, &p);
@@ -922,7 +925,7 @@ static void mdns_announce(void)
         {"board", BSP_BOARD_NAME},
         {"platform", CONFIG_IDF_TARGET},
         {"network", "wifi"},
-        {"project_name", "resamsel.ha-screen"},
+        {"project_name", PROJECT_NAME},
         {"project_version", app->version},
         {"friendly_name", ha_client_board_name()},
         {"api_encryption", NOISE_NAME},         /* last: left out without a key */

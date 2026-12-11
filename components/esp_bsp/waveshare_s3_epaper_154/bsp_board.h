@@ -5,6 +5,8 @@
 #include "esp_attr.h"
 
 #define BSP_BOARD_NAME   "waveshare_s3_epaper_154"
+#define BSP_MANUFACTURER "Waveshare"    /* HA device page (issue #122) */
+#define BSP_MODEL        "ESP32-S3-ePaper-1in54"   /* no '.': HA splits project_name at it */
 #define BSP_H_RES        200
 #define BSP_V_RES        200
 #define BSP_DRAW_LINES   200            /* one full-screen LVGL buffer (PSRAM is plenty) */
