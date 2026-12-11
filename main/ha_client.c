@@ -183,7 +183,6 @@ void ha_client_set_nav_cb(ha_nav_cb_t cb) { s_nav_cb = cb; }
 static ha_notify_cb_t s_notify_cb;
 void ha_client_set_notify_cb(ha_notify_cb_t cb) { s_notify_cb = cb; }
 static ha_notify_cb_t s_ota_cb;
-static volatile bool s_ota_clear;       /* empty the ota version helper once it was taken */
 static char s_ota_result[64];
 void ha_client_set_ota_cb(ha_notify_cb_t cb) { s_ota_cb = cb; }
 void ha_client_set_ota_result(const char *msg) { snprintf(s_ota_result, sizeof(s_ota_result), "%s", msg ? msg : ""); }
@@ -198,23 +197,7 @@ static volatile TickType_t s_nav_wrote = (TickType_t)0 - pdMS_TO_TICKS(HA_ECHO_H
 static bool json_str(const char *json, const char *key, char *out, size_t n);
 static bool json_num(const char *json, const char *key, float *out);
 
-/* input_text state; false when unknown / unavailable */
-static bool nav_text(const char *json, char *out, size_t n)
-{
-    char st[32];
-    if (!json_str(json, "\"state\":\"", st, sizeof(st)) || !strcmp(st, "unknown") || !strcmp(st, "unavailable"))
-        return false;
-    snprintf(out, n, "%s", st);
-    return true;
-}
 
-/* input_number state, counted from 1 -> 0-based page; -1 when not a number */
-static int nav_page(const char *json)
-{
-    float v;
-    if (!json_num(json, "\"state\":\"", &v) || v < 1 || v > 99) return -1;
-    return (int)(v + 0.5f) - 1;
-}
 
 static void nav_report(void)
 {
@@ -550,53 +533,13 @@ static void add_error(const char *fmt, ...)
  * kitchen_dashboard, ...). Until it's set the setup screen shows the helper to create.
  * The last name is kept in NVS so a slow HA at boot doesn't bring the setup screen back. */
 static char s_board_id[20];             /* screen_a1b2c3 */
-static int8_t s_name_has = -1;          /* name helper input_text.<board id>: 1 there, 0 missing, -1 not read yet */
-static char s_name_ent[48];             /* input_text.screen_a1b2c3 */
 static char s_board[32];                /* the name ("" = not set) */
 static char s_board_raw[32];            /* the name as typed in the setup portal */
-static bool s_name_push;                /* portal saved a name: write it to the HA helper */
-/* Bump when a firmware adds board helpers: boards set up before then create the new ones
- * once (2: night, night brightness, screen timeout, issue #17; 3: notification, issue #19; 4: auto-rotate, issue #42) */
-#define HELPERS_VERSION 9   /* 8: the name helper input_text.screen_xxxxxx */
-static bool s_mkhelp;                   /* portal saved: create the missing helpers once */
 static ha_local_cb_t s_local_cb;
 void ha_client_set_local_cb(ha_local_cb_t cb) { s_local_cb = cb; }
 void ha_client_get_local(ha_local_t *out) { if (s_local_cb) s_local_cb(out); }
-static volatile bool s_name_changed;    /* live event: the name entity changed */
-static struct {
-    char theme[80], land[80], pres[80], pres_int[80], bri[80], dash[80], view[80], page[80];
-    char night[80], night_bri[80], scr_to[80], notify[80], autorot[80], motion[80], saver[80], ota[80];
-} s_ent;
-/* Which board helpers HA has: 1 yes, 0 no (404), -1 not asked yet. Every helper is optional:
- * without one the board keeps that setting itself, and writes to a missing one are skipped. */
-enum { H_THEME, H_LAND, H_PRES, H_PRES_INT, H_BRI, H_DASH, H_VIEW, H_PAGE, H_NIGHT, H_NIGHT_BRI, H_SCR_TO, H_NOTIFY, H_AUTOROT, H_MOTION, H_SAVER, H_OTA, H_COUNT };
-static int8_t s_has[H_COUNT] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
-static bool has(int h) { return s_has[h] != 0; }
 static ha_setup_cb_t s_setup_cb;
 void ha_client_set_setup_cb(ha_setup_cb_t cb) { s_setup_cb = cb; }
-
-static int s_ln_night = -1, s_ln_pct = -1, s_ln_to = -1;   /* night helpers, as last received */
-
-static void ent_build(void)
-{
-    const char *b = s_board;
-    snprintf(s_ent.theme, 80, "input_boolean.%s_theme", b);
-    snprintf(s_ent.land, 80, "input_boolean.%s_landscape", b);
-    snprintf(s_ent.pres, 80, "input_boolean.%s_presentation", b);
-    snprintf(s_ent.pres_int, 80, "input_number.%s_presentation_interval", b);
-    snprintf(s_ent.bri, 80, "input_number.%s_brightness", b);
-    snprintf(s_ent.dash, 80, "input_text.%s_dashboard", b);
-    snprintf(s_ent.view, 80, "input_text.%s_view", b);
-    snprintf(s_ent.page, 80, "input_number.%s_page", b);
-    snprintf(s_ent.night, 80, "input_boolean.%s_night", b);
-    snprintf(s_ent.night_bri, 80, "input_number.%s_night_brightness", b);
-    snprintf(s_ent.scr_to, 80, "input_number.%s_screen_timeout", b);   /* seconds */
-    snprintf(s_ent.notify, 80, "input_text.%s_notification", b);
-    snprintf(s_ent.autorot, 80, "input_boolean.%s_auto_rotate", b);
-    snprintf(s_ent.motion, 80, "input_boolean.%s_motion_wake", b);
-    snprintf(s_ent.saver, 80, "input_boolean.%s_screensaver", b);
-    snprintf(s_ent.ota, 80, "input_text.%s_ota_version", b);
-}
 
 /* Like HA's object IDs: lowercase, runs of anything else become one '_', no '_' at the ends */
 static void board_slug(const char *in, char *out, size_t n)
@@ -618,24 +561,6 @@ static void board_report(void)
     if (s_setup_cb) s_setup_cb(NULL, s_board);
 }
 
-/* New name (already a slug, "" = not set): saved to NVS, helper IDs rebuilt. True if changed. */
-static bool board_set(const char *name)
-{
-    if (!strcmp(name, s_board)) return false;
-    ESP_LOGI(TAG, "board name: '%s' -> '%s'", s_board, name);
-    snprintf(s_board, sizeof(s_board), "%s", name);
-    ent_build();
-    for (int h = 0; h < H_COUNT; h++) s_has[h] = -1;   /* new prefix: ask HA again */
-    s_mkhelp = true;                      /* and create the new name's missing helpers */
-    nvs_handle_t h;
-    if (nvs_open("board", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_str(h, "name", s_board);
-        nvs_commit(h);
-        nvs_close(h);
-    }
-    board_report();
-    return true;
-}
 
 const char *ha_client_board_id(void) { return s_board_id; }
 const char *ha_client_board_name(void) { return s_board[0] ? s_board : s_board_id; }
@@ -645,41 +570,17 @@ static void board_init(void)
     uint8_t mac[6] = {0};
     esp_read_mac(mac, ESP_MAC_BASE);
     snprintf(s_board_id, sizeof(s_board_id), "screen_%02x%02x%02x", mac[3], mac[4], mac[5]);
-    snprintf(s_name_ent, sizeof(s_name_ent), "input_text.%s", s_board_id);
     nvs_handle_t h;
     size_t n = sizeof(s_board);
     if (nvs_open("board", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_str(h, "name", s_board, &n) != ESP_OK) s_board[0] = 0;
         nvs_close(h);
     }
-    uint8_t push = 0;
-    if (nvs_open("board", NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u8(h, "push", &push);
-        nvs_close(h);
-    }
-    s_name_push = push;
-    uint8_t mk = 0;
-    if (nvs_open("board", NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u8(h, "mkhelp", &mk);
-        uint8_t ver = 0;
-        nvs_get_u8(h, "helpver", &ver);
-        if (ver < HELPERS_VERSION) mk = 1;   /* firmware added helpers: create the missing ones once */
-        nvs_close(h);
-    }
-    s_mkhelp = mk;
     snprintf(s_board_raw, sizeof(s_board_raw), "%s", s_board);   /* the portal stores it as typed */
     board_slug(s_board_raw, s_board, sizeof(s_board));
     if (!s_board[0]) snprintf(s_board, sizeof(s_board), "%s", s_board_id);   /* never named */
-    ent_build();
     ESP_LOGI(TAG, "board %s, name '%s'", s_board_id, s_board);
 }
-
-/* The name helper's state: a name, "" when set to nothing / unknown / unavailable */
-static void board_parse(const char *json, char *out, size_t n);
-
-/* Read the name from HA. 200 or 404 is an answer (404 = helper not created: no name);
- * anything else keeps the cached name. True if the name changed. */
-static bool fetch_name(void);
 
 /* ---- Device diagnostics (issue #16): posted to HA as sensor.<board name>_* ---- */
 static const char *diag_name(void) { return s_board[0] ? s_board : s_board_id; }
@@ -1240,12 +1141,7 @@ static void cache_replay(void)
     float bri[3];
     memcpy(bri, p, sizeof(bri));
     p += sizeof(bri);
-    if ((theme == HA_STATE_ON || theme == HA_STATE_OFF) && s_state_cb) {
-        s_rec_theme = theme;
-        s_state_cb(theme);
-        s_state_cb(HA_STATE_OFFLINE);    /* the theme only: not connected yet */
-    }
-    if (bri_has && s_brightness_cb) { memcpy(s_rec_bri, bri, sizeof(bri)); s_rec_bri_has = true; s_brightness_cb(bri[0], bri[1], bri[2]); }
+    (void)theme; (void)bri_has;   /* from the retired helpers (#77): the board keeps its own */
     int count = 0;
     while (end - p >= 5) {
         int t = p[0], pg = p[1], row = p[2];
@@ -1292,243 +1188,16 @@ static bool user_waiting(void)
     return xEventGroupGetBits(s_events) & (TOGGLE_BIT | ORIENT_BIT | SETBRI_BIT | PRESS_BIT | TARGET_BIT | MEDIA_BIT | LIGHT_BIT | TODO_BIT | ALARM_BIT | PRES_BIT | NIGHT_BIT | AUTOROT_BIT | MOTION_BIT | SAVER_BIT);
 }
 
-static void parse_brightness(const char *json)
-{
-    float v, mn = 0, mx = 100;
-    if (!json_num(json, "\"state\":\"", &v)) return;
-    json_num(json, "\"min\":", &mn);
-    json_num(json, "\"max\":", &mx);
-    static float lv = -1e9f, lmn, lmx;
-    if ((s_force_report || v != lv || mn != lmn || mx != lmx) && s_brightness_cb) s_brightness_cb(v, mn, mx);
-    if (!s_rec_bri_has || s_rec_bri[0] != v || s_rec_bri[1] != mn || s_rec_bri[2] != mx) {
-        s_rec_bri[0] = v; s_rec_bri[1] = mn; s_rec_bri[2] = mx;
-        s_rec_bri_has = s_rec_dirty = true;
-    }
-    lv = v; lmn = mn; lmx = mx;
-    s_force_report = false;
-}
-
-static void board_parse(const char *json, char *out, size_t n)
-{
-    char st[64] = "";
-    json_str(json, "\"state\":\"", st, sizeof(st));
-    if (!strcmp(st, "unknown") || !strcmp(st, "unavailable")) st[0] = 0;
-    board_slug(st, out, n);
-}
 
 static int ha_service(const char *path, const char *body);
-
-/* The portal's name goes to the name helper once, if HA has it; then the helper leads again */
-static void name_push_done(void)
-{
-    s_name_push = false;
-    nvs_handle_t h;
-    if (nvs_open("board", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_erase_key(h, "push");
-        nvs_commit(h);
-        nvs_close(h);
-    }
-}
-
-/* After setup: create the board's missing helpers over the websocket API, starting with the
- * board's own values, so the board hands those settings to HA. Only with an admin token
- * (creating helpers needs one); otherwise skipped. Runs once (retried if HA didn't answer). */
-/* For the log, indexed by H_*: one per helper, or the build fails */
-static const char *const HELPER_NAME[] = {
-    "theme", "landscape", "presentation", "presentation interval", "brightness", "dashboard", "view", "page",
-    "night", "night brightness", "screen timeout", "notification", "auto rotate", "motion wake", "screensaver", "ota version",
-};
-_Static_assert(sizeof(HELPER_NAME) / sizeof(HELPER_NAME[0]) == H_COUNT, "a name for every helper");
-
-static void create_helpers(void)
-{
-    bool any = false;
-    for (int h = 0; h < H_COUNT; h++) any |= s_has[h] == 0;
-    any |= s_name_has == 0;
-    if (!any || !s_board[0]) { s_mkhelp = false; goto done; }
-    ha_local_t L = { .dark = true, .pres_secs = 10, .bri_pct = 100 };
-    if (s_local_cb) s_local_cb(&L);
-    if (s_http) {                         /* two TLS sessions at once don't fit in RAM */
-        esp_http_client_cleanup(s_http);
-        s_http = NULL;
-    }
-    dash_ws_t *d = dash_ws_open();
-    if (!d) return;                       /* HA didn't answer: next round */
-    s_mkhelp = false;
-    char *u = dash_ws_call(d, "\"type\":\"auth/current_user\"");
-    bool admin = u && strstr(u, "\"is_admin\":true");
-    free(u);
-    if (!admin) {
-        ESP_LOGI(TAG, "helpers: the token's user isn't an HA admin, not creating them");
-        dash_ws_close(d);
-        goto done;
-    }
-    const char *b = s_board;
-    char body[320];
-    if (s_name_has == 0) {                /* input_text.<board id> = the board's name */
-        snprintf(body, sizeof(body), "\"type\":\"input_text/create\",\"name\":\"%s\",\"max\":32,\"icon\":\"mdi:monitor\",\"initial\":\"%s\"",
-                 s_board_id, s_board_raw[0] ? s_board_raw : s_board);
-        char *res = dash_ws_call(d, body);
-        bool ok = res && strstr(res, "\"success\":true");
-        ESP_LOGI(TAG, "helpers: create name %s = '%s': %s", s_name_ent, s_board_raw[0] ? s_board_raw : s_board, ok ? "ok" : res ? res : "no answer");
-        if (ok) { s_name_has = 1; if (s_name_push) name_push_done(); }   /* it starts with the name */
-        free(res);
-    }
-    for (int h = 0; h < H_COUNT; h++) {
-        if (s_has[h] != 0) continue;
-        switch (h) {
-        case H_THEME: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s theme\",\"icon\":\"mdi:theme-light-dark\",\"initial\":%s", b, L.dark ? "true" : "false"); break;
-        case H_LAND: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s landscape\",\"icon\":\"mdi:phone-rotate-landscape\",\"initial\":%s", b, L.landscape ? "true" : "false"); break;
-        case H_PRES: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s presentation\",\"icon\":\"mdi:presentation-play\",\"initial\":%s", b, L.pres_on ? "true" : "false"); break;
-        case H_PRES_INT: snprintf(body, sizeof(body), "\"type\":\"input_number/create\",\"name\":\"%s presentation interval\",\"min\":1,\"max\":600,\"step\":1,\"mode\":\"box\",\"unit_of_measurement\":\"s\",\"initial\":%d", b, L.pres_secs); break;
-        case H_BRI: snprintf(body, sizeof(body), "\"type\":\"input_number/create\",\"name\":\"%s brightness\",\"min\":0,\"max\":100,\"step\":1,\"mode\":\"slider\",\"unit_of_measurement\":\"%%\",\"initial\":%d", b, L.bri_pct); break;
-        case H_PAGE: snprintf(body, sizeof(body), "\"type\":\"input_number/create\",\"name\":\"%s page\",\"min\":1,\"max\":8,\"step\":1,\"mode\":\"box\",\"initial\":%d", b, L.page + 1); break;
-        case H_DASH: snprintf(body, sizeof(body), "\"type\":\"input_text/create\",\"name\":\"%s dashboard\",\"max\":64,\"initial\":\"%s\"", b, L.dash); break;
-        case H_VIEW: snprintf(body, sizeof(body), "\"type\":\"input_text/create\",\"name\":\"%s view\",\"max\":64,\"initial\":\"%s\"", b, L.view); break;
-        case H_NIGHT: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s night\",\"icon\":\"mdi:weather-night\",\"initial\":%s", b, L.night ? "true" : "false"); break;
-        case H_NIGHT_BRI: snprintf(body, sizeof(body), "\"type\":\"input_number/create\",\"name\":\"%s night brightness\",\"min\":0,\"max\":100,\"step\":1,\"mode\":\"slider\",\"unit_of_measurement\":\"%%\",\"initial\":%d", b, L.night_pct); break;
-        case H_SCR_TO: snprintf(body, sizeof(body), "\"type\":\"input_number/create\",\"name\":\"%s screen timeout\",\"min\":0,\"max\":3600,\"step\":5,\"mode\":\"box\",\"unit_of_measurement\":\"s\",\"icon\":\"mdi:timer-off-outline\",\"initial\":%d", b, L.timeout_s); break;
-        case H_AUTOROT: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s auto rotate\",\"icon\":\"mdi:screen-rotation\",\"initial\":%s", b, L.auto_rot ? "true" : "false"); break;
-        case H_MOTION: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s motion wake\",\"icon\":\"mdi:gesture-tap-hold\",\"initial\":%s", b, L.motion ? "true" : "false"); break;
-        case H_SAVER: snprintf(body, sizeof(body), "\"type\":\"input_boolean/create\",\"name\":\"%s screensaver\",\"icon\":\"mdi:clock-outline\",\"initial\":%s", b, L.saver ? "true" : "false"); break;
-        case H_OTA: snprintf(body, sizeof(body), "\"type\":\"input_text/create\",\"name\":\"%s ota version\",\"max\":255,\"icon\":\"mdi:update\",\"initial\":\"\"", b); break;
-        case H_NOTIFY: snprintf(body, sizeof(body), "\"type\":\"input_text/create\",\"name\":\"%s notification\",\"max\":255,\"icon\":\"mdi:message-alert\",\"initial\":\"\"", b); break;
-        }
-        char *res = dash_ws_call(d, body);
-        bool ok = res && strstr(res, "\"success\":true");
-        ESP_LOGI(TAG, "helpers: create %s %s: %s", b, HELPER_NAME[h], ok ? "ok" : res ? res : "no answer");
-        if (ok) s_has[h] = 1;
-        free(res);
-    }
-    dash_ws_close(d);
-    s_force_report = true;                /* the new helpers' values on the next round */
-done:
-    {
-        nvs_handle_t nh;
-        if (nvs_open("board", NVS_READWRITE, &nh) == ESP_OK) {
-            nvs_erase_key(nh, "mkhelp");
-            nvs_set_u8(nh, "helpver", HELPERS_VERSION);
-            nvs_commit(nh);
-            nvs_close(nh);
-        }
-    }
-}
-
-static bool fetch_name(void)
-{
-    resp_t *r = &s_rbuf;   /* shared: all callers run on the HA task, one at a time */
-    char path[80], name[32] = "";
-    snprintf(path, sizeof(path), "/api/states/%s", s_name_ent);
-    s_optional = true;
-    int st = ha_request(HTTP_METHOD_GET, path, NULL, r);
-    s_optional = false;
-    if (st == 200) s_name_has = 1;
-    else if (st == 404) s_name_has = 0;
-    if (st == 404 && s_name_push) name_push_done();   /* no helper: nothing to write */
-    if (st != 200) return false;          /* no helper (404) or no answer: keep the name */
-    if (s_name_push) {
-        char body[160];
-        snprintf(body, sizeof(body), "{\"entity_id\":\"%s\",\"value\":\"%s\"}", s_name_ent,
-                 s_board_raw[0] ? s_board_raw : s_board);
-        int ws = ha_service("/api/services/input_text/set_value", body);
-        ESP_LOGI(TAG, "name '%s' -> %s: %d", s_board_raw, s_name_ent, ws);
-        if (ws >= 200 && ws < 500) name_push_done();   /* done, or rejected: don't retry */
-        return false;                     /* the board's name stands */
-    }
-    board_parse(r->buf, name, sizeof(name));
-    if (!name[0]) return false;           /* helper empty: keep the name from the portal */
-    return board_set(name);
-}
-
-/* GET a board helper; 0 while the board has no name (helpers aren't read then) */
-static int helper_get(const char *id, resp_t *r, int h)
-{
-    if (!s_board[0]) return 0;
-    char path[112];
-    snprintf(path, sizeof(path), "/api/states/%s", id);
-    s_optional = true;
-    int st = ha_request(HTTP_METHOD_GET, path, NULL, r);
-    s_optional = false;
-    if (st == 200) s_has[h] = 1;
-    else if (st == 404) s_has[h] = 0;
-    return st;
-}
 
 static bool fetch_state(void)
 {
     resp_t *r = &s_rbuf;   /* shared: all callers run on the HA task, one at a time */
-    int st = helper_get(s_ent.theme, r, H_THEME);
-    ha_state_t s = HA_STATE_UNKNOWN;
-    if (st == 200) {
-        if (strstr(r->buf, "\"state\":\"on\"")) s = HA_STATE_ON;
-        else if (strstr(r->buf, "\"state\":\"off\"")) s = HA_STATE_OFF;
-    } else if (st == 404) {               /* no helper: the board keeps its own theme */
-        s = HA_STATE_LOCAL;
-    } else if (st != 0) {
-        s = HA_STATE_ERROR;
-    }
-    if ((s == HA_STATE_ON || s == HA_STATE_OFF) && s != s_rec_theme) { s_rec_theme = s; s_rec_dirty = true; }
+    /* Is HA there? The board keeps its settings itself; HA changes them over the ESPHome API */
+    int st = ha_request(HTTP_METHOD_GET, "/api/", NULL, r);
+    ha_state_t s = st == 200 ? HA_STATE_LOCAL : HA_STATE_ERROR;
     if (s_state_cb) s_state_cb(s);
-
-    if (helper_get(s_ent.land, r, H_LAND) == 200) {
-        bool on = strstr(r->buf, "\"state\":\"on\"") != NULL;
-        bool off = strstr(r->buf, "\"state\":\"off\"") != NULL;
-        if ((on || off) && s_land_cb) s_land_cb(on);
-    }
-
-    /* Presentation mode: on/off and seconds per page */
-    {
-        int pon = -1;
-        float secs = 0;
-        if (helper_get(s_ent.pres, r, H_PRES) == 200) {
-            if (strstr(r->buf, "\"state\":\"on\"")) pon = 1;
-            else if (strstr(r->buf, "\"state\":\"off\"")) pon = 0;
-        }
-        if (helper_get(s_ent.pres_int, r, H_PRES_INT) == 200)
-            json_num(r->buf, "\"state\":\"", &secs);
-        if (pon >= 0 && s_pres_cb) s_pres_cb(pon, (int)secs);
-    }
-
-    {   /* night mode helpers; -1 = no helper, the board keeps its own */
-        int night = -1;
-        float pct = -1, to = -1;
-        if (helper_get(s_ent.night, r, H_NIGHT) == 200) {
-            if (strstr(r->buf, "\"state\":\"on\"")) night = 1;
-            else if (strstr(r->buf, "\"state\":\"off\"")) night = 0;
-        }
-        if (helper_get(s_ent.night_bri, r, H_NIGHT_BRI) != 200 || !json_num(r->buf, "\"state\":\"", &pct)) pct = -1;
-        if (helper_get(s_ent.scr_to, r, H_SCR_TO) != 200 || !json_num(r->buf, "\"state\":\"", &to)) to = -1;
-        s_ln_night = night; s_ln_pct = (int)(pct + 0.5f); s_ln_to = (int)(to + 0.5f);
-        if (pct < 0) s_ln_pct = -1;
-        if (to < 0) s_ln_to = -1;
-        if (s_night_cb) s_night_cb(s_ln_night, s_ln_pct, s_ln_to);
-    }
-
-    if (helper_get(s_ent.autorot, r, H_AUTOROT) == 200 && s_autorot_cb) {
-        if (strstr(r->buf, "\"state\":\"on\"")) s_autorot_cb(true);
-        else if (strstr(r->buf, "\"state\":\"off\"")) s_autorot_cb(false);
-    }
-    if (helper_get(s_ent.motion, r, H_MOTION) == 200 && s_motion_cb) {
-        if (strstr(r->buf, "\"state\":\"on\"")) s_motion_cb(true);
-        else if (strstr(r->buf, "\"state\":\"off\"")) s_motion_cb(false);
-    }
-    if (helper_get(s_ent.saver, r, H_SAVER) == 200 && s_saver_cb) {
-        if (strstr(r->buf, "\"state\":\"on\"")) s_saver_cb(true);
-        else if (strstr(r->buf, "\"state\":\"off\"")) s_saver_cb(false);
-    }
-
-    if (s_has[H_OTA] < 0) helper_get(s_ent.ota, r, H_OTA);   /* likewise: values come live */
-    if (s_has[H_NOTIFY] < 0) helper_get(s_ent.notify, r, H_NOTIFY);   /* only whether it's there: messages come live */
-
-    /* Brightness: input_number state like "42.0" plus its min/max attributes */
-    if (helper_get(s_ent.bri, r, H_BRI) == 200) parse_brightness(r->buf);
-
-    /* Dashboard / view / page */
-    s_nav_dash_ok = helper_get(s_ent.dash, r, H_DASH) == 200 &&
-                    nav_text(r->buf, s_nav_dash, sizeof(s_nav_dash));
-    s_nav_view_ok = helper_get(s_ent.view, r, H_VIEW) == 200 &&
-                    nav_text(r->buf, s_nav_view, sizeof(s_nav_view));
-    s_nav_page = helper_get(s_ent.page, r, H_PAGE) == 200 ? nav_page(r->buf) : -1;
     nav_report();
 
     for (int pg = 0; pg < s_layout.count && !user_waiting(); pg++) {
@@ -2870,7 +2539,6 @@ void ha_client_show_page(int page, const uint16_t w[LAYOUT_MAX_ROWS], const uint
 static live_t *s_live;
 static QueueHandle_t s_live_q;
 static volatile bool s_live_lost;      /* an event was dropped: resync over HTTP */
-static int s_lp_on = -1, s_lp_secs;    /* presentation entities, as last received */
 /* Issue #77 step 4: while HA's ESPHome integration is connected and subscribed to the states
  * the board asks for, those states feed s_live instead of the websocket (no TLS session
  * for it, so the HTTP client stays open). The websocket is the fallback. */
@@ -2918,31 +2586,12 @@ static bool live_kind(layout_kind_t k)
            k == LAYOUT_BUTTONS || k == LAYOUT_WEATHER || k == LAYOUT_THERMOSTAT || k == LAYOUT_MEDIA || k == LAYOUT_LIGHT || k == LAYOUT_TODO || k == LAYOUT_ALARM;
 }
 
-#define LIVE_MAX_IDS (LAYOUT_MAX_PAGES * LAYOUT_MAX_ROWS + 1 + H_COUNT + LAYOUT_MAX_CONDS)   /* + name, board helpers, conditions */
+#define LIVE_MAX_IDS (LAYOUT_MAX_PAGES * LAYOUT_MAX_ROWS + LAYOUT_MAX_CONDS)   /* + conditions */
 
-/* The entities live updates follow: the name helper, the board's helpers, the cards, the conditions */
+/* The entities live updates follow: the cards and the conditions */
 static int live_ids(const char **ids)
 {
     int n = 0;
-    ids[n++] = s_name_ent;
-    if (s_board[0]) {
-        ids[n++] = s_ent.theme;
-        ids[n++] = s_ent.land;
-        ids[n++] = s_ent.bri;
-        ids[n++] = s_ent.pres;
-        ids[n++] = s_ent.pres_int;
-        ids[n++] = s_ent.dash;
-        ids[n++] = s_ent.view;
-        ids[n++] = s_ent.page;
-        ids[n++] = s_ent.night;
-        ids[n++] = s_ent.night_bri;
-        ids[n++] = s_ent.scr_to;
-        ids[n++] = s_ent.notify;
-        ids[n++] = s_ent.autorot;
-        ids[n++] = s_ent.motion;
-        ids[n++] = s_ent.saver;
-        ids[n++] = s_ent.ota;
-    }
     for (int pg = 0; pg < s_layout.count; pg++)
         for (int i = 0; i < s_layout.pages[pg].count; i++) {
             const layout_item_t *it = &s_layout.pages[pg].items[i];
@@ -3023,51 +2672,6 @@ static void live_dispatch(const char *id, const char *json)
         layout_mask_t m = cond_bit(&s_layout, id, known ? cs : NULL);
         if (m != s_cond_true) { s_cond_true = m; s_cond_dirty = true; }
     }
-    if (!strcmp(id, s_name_ent)) {
-        char name[32];
-        board_parse(json, name, sizeof(name));
-        if (strcmp(name, s_board)) {      /* new prefix: an HTTP round resubscribes */
-            s_name_changed = true;
-            xEventGroupSetBits(s_events, REFRESH_BIT);
-        }
-        return;
-    }
-    if (!s_board[0]) {
-        /* no helpers subscribed */
-    } else if (!strcmp(id, s_ent.theme)) {
-        ha_state_t s = !strcmp(st, "on") ? HA_STATE_ON : !strcmp(st, "off") ? HA_STATE_OFF : HA_STATE_UNKNOWN;
-        if ((s == HA_STATE_ON || s == HA_STATE_OFF) && s != s_rec_theme) { s_rec_theme = s; s_rec_dirty = true; }
-        if (s_state_cb) s_state_cb(s);
-    } else if (!strcmp(id, s_ent.land)) {
-        if ((!strcmp(st, "on") || !strcmp(st, "off")) && s_land_cb) s_land_cb(!strcmp(st, "on"));
-    } else if (!strcmp(id, s_ent.bri)) {
-        parse_brightness(json);
-    } else if (!strcmp(id, s_ent.pres) || !strcmp(id, s_ent.pres_int)) {
-        float secs;
-        if (!strcmp(id, s_ent.pres)) s_lp_on = !strcmp(st, "on") ? 1 : !strcmp(st, "off") ? 0 : s_lp_on;
-        else if (json_num(json, "\"state\":\"", &secs)) s_lp_secs = (int)secs;
-        if (s_lp_on >= 0 && s_pres_cb) s_pres_cb(s_lp_on, s_lp_secs);
-    } else if (!strcmp(id, s_ent.night) || !strcmp(id, s_ent.night_bri) || !strcmp(id, s_ent.scr_to)) {
-        float v;
-        if (!strcmp(id, s_ent.night)) s_ln_night = !strcmp(st, "on") ? 1 : !strcmp(st, "off") ? 0 : s_ln_night;
-        else if (json_num(json, "\"state\":\"", &v) && v >= 0) *(!strcmp(id, s_ent.night_bri) ? &s_ln_pct : &s_ln_to) = (int)(v + 0.5f);
-        if (s_night_cb) s_night_cb(s_ln_night, s_ln_pct, s_ln_to);
-    } else if (!strcmp(id, s_ent.autorot)) {
-        if (s_autorot_cb && (!strcmp(st, "on") || !strcmp(st, "off"))) s_autorot_cb(!strcmp(st, "on"));
-    } else if (!strcmp(id, s_ent.motion)) {
-        if (s_motion_cb && (!strcmp(st, "on") || !strcmp(st, "off"))) s_motion_cb(!strcmp(st, "on"));
-    } else if (!strcmp(id, s_ent.saver)) {
-        if (s_saver_cb && (!strcmp(st, "on") || !strcmp(st, "off"))) s_saver_cb(!strcmp(st, "on"));
-    } else if (!strcmp(id, s_ent.dash)) {
-        s_nav_dash_ok = nav_text(json, s_nav_dash, sizeof(s_nav_dash));
-        nav_report();
-    } else if (!strcmp(id, s_ent.view)) {
-        s_nav_view_ok = nav_text(json, s_nav_view, sizeof(s_nav_view));
-        nav_report();
-    } else if (!strcmp(id, s_ent.page)) {
-        s_nav_page = nav_page(json);
-        nav_report();
-    }
     for (int pg = 0; pg < s_layout.count; pg++)
         for (int i = 0; i < s_layout.pages[pg].count; i++) {
             const layout_item_t *it = &s_layout.pages[pg].items[i];
@@ -3096,27 +2700,12 @@ static void live_dispatch(const char *id, const char *json)
 static void live_drain(void)
 {
     static char json[512];
-    int ch[LAYOUT_MAX_PAGES * LAYOUT_MAX_ROWS + 1 + H_COUNT + LAYOUT_MAX_CONDS];   /* as many as live_start subscribes */
+    int ch[LIVE_MAX_IDS];   /* as many as live_start subscribes */
     char *m;
     while (s_live_q && xQueueReceive(s_live_q, &m, 0) == pdTRUE) {
         int n = s_live ? live_apply(s_live, m, ch, sizeof(ch) / sizeof(ch[0])) : 0;
         free(m);
         for (int k = 0; k < n; k++) {
-            if (s_board[0] && !strcmp(live_id(s_live, ch[k]), s_ent.notify)) {
-                static notify_seen_t seen;   /* kept across resyncs */
-                char text[NOTIFY_MAX];
-                if (notify_new(&seen, live_text(s_live, ch[k]), text, sizeof(text)) && s_notify_cb) s_notify_cb(text);
-                continue;
-            }
-            if (s_board[0] && !strcmp(live_id(s_live, ch[k]), s_ent.ota)) {
-                char ref[NOTIFY_MAX];
-                if (notify_text(live_text(s_live, ch[k]), ref, sizeof(ref))) {
-                    s_ota_clear = true;
-                    if (s_events) xEventGroupSetBits(s_events, NOTIFY_BIT);
-                    if (s_ota_cb) s_ota_cb(ref);
-                }
-                continue;
-            }
             if (live_json(s_live, ch[k], json, sizeof(json))) live_dispatch(live_id(s_live, ch[k]), json);
         }
     }
@@ -3146,126 +2735,10 @@ static int ha_service(const char *path, const char *body)
 /* Settings and button taps: service calls only. True when all succeeded. */
 static bool do_user(EventBits_t b)
 {
-    char path[96];
-    char body[128];
-    snprintf(body, sizeof(body), "{\"entity_id\":\"%s\"}", s_ent.theme);
     bool ok = true;
-    if (!s_board[0]) {                    /* no name: no helpers to write */
-        b &= ~(SETBRI_BIT | PRES_BIT | NIGHT_BIT | NAV_BIT | ORIENT_BIT | TOGGLE_BIT | AUTOROT_BIT | MOTION_BIT | SAVER_BIT);
-        s_nav_writing = false;
-    }
-    if (!has(H_BRI)) b &= ~SETBRI_BIT;    /* missing helpers: the board keeps the setting */
-    if (!has(H_PRES) && !has(H_PRES_INT)) b &= ~PRES_BIT;
-    if (!has(H_NIGHT) && !has(H_NIGHT_BRI) && !has(H_SCR_TO)) b &= ~NIGHT_BIT;
-    if (!has(H_DASH) && !has(H_VIEW) && !has(H_PAGE)) { b &= ~NAV_BIT; s_nav_writing = false; }
-    if (!has(H_LAND)) b &= ~ORIENT_BIT;
-    if (!has(H_AUTOROT)) b &= ~AUTOROT_BIT;
-    if (!has(H_MOTION)) b &= ~MOTION_BIT;
-    if (!has(H_SAVER)) b &= ~SAVER_BIT;
-    if (!has(H_THEME)) b &= ~TOGGLE_BIT;
-    if (!s_board[0] || !has(H_NOTIFY)) b &= ~NOTIFY_BIT;
-    if (b & SETBRI_BIT) {
-        char sb[160];
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\",\"value\":%.1f}", s_ent.bri, (double)s_set_value);
-        ESP_LOGI(TAG, "set brightness %.1f", (double)s_set_value);
-        int st = ha_service("/api/services/input_number/set_value", sb);
-        ok &= st >= 200 && st < 300;
-    }
-    if (b & PRES_BIT) {
-        bool on = s_set_pres_on;
-        char sb[160], pb[128];
-        snprintf(pb, sizeof(pb), "{\"entity_id\":\"%s\"}", s_ent.pres);
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\",\"value\":%d}", s_ent.pres_int, s_set_pres_secs);
-        int st = has(H_PRES_INT) ? ha_service("/api/services/input_number/set_value", sb) : 200;
-        ok &= st >= 200 && st < 300;
-        st = has(H_PRES) ? ha_service(on ? "/api/services/input_boolean/turn_on" : "/api/services/input_boolean/turn_off",
-                                      pb) : 200;
-        ok &= st >= 200 && st < 300;
-    }
-    if (b & AUTOROT_BIT) {
-        char sb[128];
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\"}", s_ent.autorot);
-        int st = ha_service(s_set_autorot ? "/api/services/input_boolean/turn_on" : "/api/services/input_boolean/turn_off", sb);
-        ok &= st >= 200 && st < 300;
-    }
-    if (b & MOTION_BIT) {
-        char sb[128];
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\"}", s_ent.motion);
-        int st = ha_service(s_set_motion ? "/api/services/input_boolean/turn_on" : "/api/services/input_boolean/turn_off", sb);
-        ok &= st >= 200 && st < 300;
-    }
-    if (b & SAVER_BIT) {
-        char sb[128];
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\"}", s_ent.saver);
-        int st = ha_service(s_set_saver ? "/api/services/input_boolean/turn_on" : "/api/services/input_boolean/turn_off", sb);
-        ok &= st >= 200 && st < 300;
-    }
-    if (b & NIGHT_BIT) {
-        char sb[160];
-        int st;
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\"}", s_ent.night);
-        st = has(H_NIGHT) ? ha_service(s_set_night ? "/api/services/input_boolean/turn_on" : "/api/services/input_boolean/turn_off", sb) : 200;
-        ok &= st >= 200 && st < 300;
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\",\"value\":%d}", s_ent.night_bri, s_set_night_pct);
-        st = has(H_NIGHT_BRI) ? ha_service("/api/services/input_number/set_value", sb) : 200;
-        ok &= st >= 200 && st < 300;
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\",\"value\":%d}", s_ent.scr_to, s_set_scr_to);
-        st = has(H_SCR_TO) ? ha_service("/api/services/input_number/set_value", sb) : 200;
-        ok &= st >= 200 && st < 300;
-    }
-    if (s_ota_clear && has(H_OTA)) {      /* taken: empty again, so the same tag can be sent twice */
-        char sb[128];
-        s_ota_clear = false;
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\",\"value\":\"\"}", s_ent.ota);
-        int st = ha_service("/api/services/input_text/set_value", sb);
-        if (st < 200 || st >= 300) s_ota_clear = true;   /* try again next round */
-        ok &= st >= 200 && st < 300;
-    }
-    if (b & NOTIFY_BIT) {                 /* empty again: the same text later shows again */
-        char sb[128];
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\",\"value\":\"\"}", s_ent.notify);
-        int st = ha_service("/api/services/input_text/set_value", sb);
-        ok &= st >= 200 && st < 300;
-    }
-    if (b & NAV_BIT) {
-        char d[32], v[32], sb[160];
-        taskENTER_CRITICAL(&s_view_lock);
-        memcpy(d, s_wnav_dash, sizeof(d));
-        memcpy(v, s_wnav_view, sizeof(v));
-        int pg = s_wnav_page;
-        taskEXIT_CRITICAL(&s_view_lock);
-        ESP_LOGI(TAG, "nav: dashboard '%s', view '%s', page %d", d, v, pg + 1);
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\",\"value\":\"%s\"}", s_ent.dash, d);
-        int st = ha_service("/api/services/input_text/set_value", sb);
-        if (st >= 200 && st < 300) { snprintf(s_nav_dash, sizeof(s_nav_dash), "%s", d); s_nav_dash_ok = true; }
-        snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\",\"value\":\"%s\"}", s_ent.view, v);
-        st = ha_service("/api/services/input_text/set_value", sb);
-        if (st >= 200 && st < 300) { snprintf(s_nav_view, sizeof(s_nav_view), "%s", v); s_nav_view_ok = true; }
-        if (pg >= 0) {
-            snprintf(sb, sizeof(sb), "{\"entity_id\":\"%s\",\"value\":%d}", s_ent.page, pg + 1);
-            st = ha_service("/api/services/input_number/set_value", sb);
-            if (st >= 200 && st < 300) s_nav_page = pg;
-        }
-        /* missing helpers (optional) give errors: not a failure of the user's action */
-        s_nav_wrote = xTaskGetTickCount();
-        if (!(xEventGroupGetBits(s_events) & NAV_BIT)) s_nav_writing = false;
-    }
-    if (b & ORIENT_BIT) {
-        bool on = s_set_landscape;
-        char lb[128];
-        snprintf(lb, sizeof(lb), "{\"entity_id\":\"%s\"}", s_ent.land);
-        ESP_LOGI(TAG, "%s %s", s_ent.land, on ? "on" : "off");
-        int st = ha_service(on ? "/api/services/input_boolean/turn_on" : "/api/services/input_boolean/turn_off", lb);
-        ok &= st >= 200 && st < 300;
-    }
-    if (b & TOGGLE_BIT) {
-        bool on = s_set_dark;
-        const char *dot = strchr(s_ent.theme, '.');
-        snprintf(path, sizeof(path), "/api/services/%.*s/turn_%s", (int)(dot - s_ent.theme), s_ent.theme, on ? "on" : "off");
-        ESP_LOGI(TAG, "%s %s", s_ent.theme, on ? "on" : "off");
-        int st = ha_service(path, body);
-        ok &= st >= 200 && st < 300;
-    }
+    /* settings live on the board; HA reads and changes them over the ESPHome API */
+    b &= ~(SETBRI_BIT | PRES_BIT | NIGHT_BIT | NAV_BIT | ORIENT_BIT | TOGGLE_BIT | AUTOROT_BIT | MOTION_BIT | SAVER_BIT | NOTIFY_BIT);
+    s_nav_writing = false;
     if (b & PRESS_BIT) {
         int pg = s_press_page, row = s_press_row;
         bool pok = press_button(pg, row);
@@ -3486,10 +2959,7 @@ static void ha_task(void *arg)
             s_force_report = true;         /* resync the UI even if nothing changed */
         }
         if (s_icon_rules_pending) load_icon_rules();
-        s_name_changed = false;
-        if (fetch_name()) s_force_report = true;   /* new helpers: show their values */
         bool fetched = fetch_state();
-        if (s_mkhelp && fetched) create_helpers();
         {   /* card data to flash: a minute after start, then at most every HA_CACHE_INTERVAL_MS */
             static TickType_t saved_at;
             static bool saved;

@@ -66,50 +66,47 @@ take no space, so the cards below move up. Text grows up to 2x when a card has r
 
 The last good layout is kept in flash, so the board starts with it when HA isn't reachable.
 
-### Board name and helpers in HA
+### Board name and settings in HA
 
-No helpers are needed: a new board works right after setup and keeps its settings (theme,
-orientation, brightness, presentation mode, dashboard, view, page) itself. Create any of the
-helpers below later and the board hands that setting to HA from then on.
+The board shows up in HA as an ESPHome device (*Settings → Devices & services*, "ESPHome device
+found"); its settings are that device's entities. Each board gets an ID from its MAC, e.g.
+`screen_a1b2c3`; its name (e.g. `kitchen`) is set in the setup portal and names the device, so
+its entities are `<domain>.kitchen_*`:
 
-After the setup portal is saved, and whenever the board's name changes, the board creates its
-missing helpers itself, starting with its current settings. This needs the token of an HA
-admin user; with any other token it skips them.
+| Entity (name `kitchen`)               | Value                                              |
+|---------------------------------------|----------------------------------------------------|
+| `switch.kitchen_dark_theme`           | on = dark theme, off = light (not on e-paper)      |
+| `switch.kitchen_landscape`            | on = landscape, off = portrait                     |
+| `switch.kitchen_presentation`         | presentation mode on/off                           |
+| `number.kitchen_presentation_interval`| seconds per page                                   |
+| `switch.kitchen_night`                | night mode: backlight at the night brightness      |
+| `number.kitchen_night_brightness`     | backlight % at night, 0 = off                      |
+| `number.kitchen_screen_timeout`       | screen off after N s without touch, 0 = never      |
+| `number.kitchen_brightness`           | backlight %                                        |
+| `switch.kitchen_screensaver`          | clock screensaver                                  |
+| `select.kitchen_dashboard`            | the dashboard                                      |
+| `select.kitchen_view`                 | the view                                           |
+| `number.kitchen_page`                 | page, from 1                                       |
+| `text.kitchen_notification`           | a message to show (see Notifications)              |
+| `switch.kitchen_auto_rotate`          | turn the screen with the board (see Auto-rotate)   |
+| `update.kitchen_firmware_update`      | install the latest release (see Firmware updates)  |
 
-Each board gets an ID from its MAC, e.g. `screen_a1b2c3`. Its name (e.g. `kitchen`; slugified
-like HA object IDs) is set in the setup portal; the text helper `input_text.screen_a1b2c3`, if
-it exists and isn't empty, overrides it. The board creates that helper too (with its current name) when it creates its other helpers. The name prefixes the board's own helpers:
+The board keeps every setting itself, so it works the same while HA is away. Changes on the
+board show in HA right away, and changes in HA reach the board right away. Backlight entities
+are left out on e-paper, auto-rotate on boards without an IMU.
 
-| Entity (name `kitchen`)                     | Value                                         |
-|---------------------------------------------|-----------------------------------------------|
-| `input_boolean.kitchen_theme`               | on = dark theme, off = light                  |
-| `input_boolean.kitchen_landscape`           | on = landscape, off = portrait                |
-| `input_boolean.kitchen_presentation`        | presentation mode on/off                      |
-| `input_number.kitchen_presentation_interval`| seconds per page                              |
-| `input_boolean.kitchen_night`              | night mode: backlight at the night brightness |
-| `input_number.kitchen_night_brightness`    | backlight % at night, 0 = off                 |
-| `input_number.kitchen_screen_timeout`      | screen off after N min without touch, 0 = never |
-| `input_number.kitchen_brightness`           | backlight (uses the entity's min/max)         |
-| `input_text.kitchen_dashboard`              | dashboard url_path (empty = ask on the board) |
-| `input_text.kitchen_view`                   | view path (empty = the first view)            |
-| `input_number.kitchen_page`                 | page, from 1 (min 1, max 8, step 1)           |
-| `input_text.kitchen_notification`           | a message to show (see Notifications)         |
-| `input_boolean.kitchen_auto_rotate`         | turn the screen with the board (see Auto-rotate) |
-| `input_text.kitchen_ota_version`                | install a firmware from HA (see Firmware updates) |
-
-Renaming the board in HA switches it to the new helpers right away; the last name is kept in
-flash. Dashboard, view and page are synced both ways (the last change wins): setting them in
-HA switches the board, swiping or picking a view on the board writes them. The page isn't
-written while presentation mode is on. Diagnostics go to `sensor.<name>_*`.
+Boards before v0.8.0 used helpers (`input_boolean.<name>_theme`, `input_text.<name>_view`,
+...) instead. The board no longer reads or writes them: delete them under *Settings → Devices &
+services → Helpers*, and point automations at the entities above.
 
 ### Auto-rotate
 
 Config panel > Display > Auto-rotate turns the screen with the board (all 4 directions,
 upside-down too), read from the built-in IMU. Lying flat keeps the current rotation; a new one
 is taken once the board was held that way for 0.5 s. While it's on, the board writes portrait /
-landscape to `input_boolean.<name>_landscape` and ignores changes to it from HA; picking
-Portrait or Landscape turns auto-rotate off. The setting is synced with
-`input_boolean.<name>_auto_rotate` when that helper exists.
+landscape to `switch.<name>_landscape` and ignores changes to it from HA; picking
+Portrait or Landscape turns auto-rotate off. HA turns it on and off with
+`switch.<name>_auto_rotate`.
 
 ### Touch feedback
 
@@ -118,18 +115,18 @@ touch. Config panel > Display > Show touches turns it off (on by default).
 
 ### Notifications
 
-Setting `input_text.<name>_notification` shows its text as a banner at the top of the screen
+Setting `text.<name>_notification` shows its text as a banner at the top of the screen
 (up to 3 lines; longer text ends in "..."). It wakes the screen and goes away after 30 s or
-on a tap; then the board empties the helper, so the same message can be sent again. A new
+on a tap; then the board empties the entity, so the same message can be sent again. A new
 message replaces the one shown. Up to 255 characters: Latin letters, common punctuation
 (– “ ” … € →) and about 270 common emoji (🧺 ⚠️ 🚪 🔥 ✅ ...), in the text colour; other emoji
-show as a box (the list is `EMOJI` in `tools/make_fonts.py`). Line breaks: a real one from an automation, or `\n` typed into the helper
+show as a box (the list is `EMOJI` in `tools/make_fonts.py`). Line breaks: a real one from an automation, or `\n` typed into the entity
 (`\\` for a backslash). Example automation action:
 
 ```yaml
-action: input_text.set_value
+action: text.set_value
 target:
-  entity_id: input_text.kitchen_notification
+  entity_id: text.kitchen_notification
 data:
   value: "Washing machine done\nPlease empty it"
 ```
@@ -144,25 +141,14 @@ Wi-Fi and restarts; if
 the new firmware doesn't run for a minute, the board goes back to the previous one. Boards
 flashed before OTA support need one USB flash of everything first (see `docs/development.md`).
 
-HA can start an update too, with a specific build: write a release tag (`v1.4.0`, or `latest`) or
-a full `https://github.com/...` image URL to `input_text.<name>_ota_version`. The board empties the
-helper, installs that image (and the icons next to it, same release) and restarts; progress shows
-on the *Firmware* page, and the outcome is attribute `last_update` of `sensor.<name>_firmware`
-(the state is the version after the restart). Other hosts than GitHub are refused. The rollback
-after a minute without a healthy start applies as usual; there is no downgrade guard. Example:
-
-```yaml
-action: input_text.set_value
-target:
-  entity_id: input_text.kitchen_ota_version
-data:
-  value: "v1.4.0"
-```
+HA can start an update too: `update.<name>_firmware_update` shows the running and the latest
+version, and *Install* on its card (or the `update.install` action) installs the latest release
+the same way.
 
 ### Night mode
 
-While `input_boolean.<name>_night` is on, the backlight runs at the night brightness (0 = off);
-a touch on a dark screen only wakes it. The board has no schedule of its own: switch the helper
+While `switch.<name>_night` is on, the backlight runs at the night brightness (0 = off);
+a touch on a dark screen only wakes it. The board has no schedule of its own: switch it
 from HA. Example automation (*Settings → Automations → Create → Edit in YAML*), night from
 sunset to dawn (30 min before sunrise) for a board named `kitchen`:
 
@@ -183,20 +169,20 @@ actions:
           - condition: trigger
             id: night
         sequence:
-          - action: input_boolean.turn_on
+          - action: switch.turn_on
             target:
-              entity_id: input_boolean.kitchen_night
+              entity_id: switch.kitchen_night
     default:
-      - action: input_boolean.turn_off
+      - action: switch.turn_off
         target:
-          entity_id: input_boolean.kitchen_night
+          entity_id: switch.kitchen_night
 ```
 
 Any other trigger works the same way: a time, a bedtime scene, presence, a `schedule` helper.
 
 ### Views by time of day
 
-`input_text.<name>_view` switches the board's view, so an automation can show a morning view
+`select.<name>_view` switches the board's view, so an automation can show a morning view
 (clock, today's weather) in the morning and the usual one later. This one also cycles through
 the morning view's pages (presentation mode) and stops at 9:
 
@@ -206,23 +192,23 @@ mode: single
 triggers:
   - trigger: time
     at: "06:00:00"
-    id: morning        # the view's path
+    id: Morning        # the view's title
   - trigger: time
     at: "09:00:00"
-    id: main
+    id: Home
 actions:
-  - action: input_text.set_value
+  - action: select.select_option
     target:
-      entity_id: input_text.kitchen_view
+      entity_id: select.kitchen_view
     data:
-      value: "{{ trigger.id }}"
+      option: "{{ trigger.id }}"
   - action: >-
-      {{ 'input_boolean.turn_on' if trigger.id == 'morning' else 'input_boolean.turn_off' }}
+      {{ 'switch.turn_on' if trigger.id == 'Morning' else 'switch.turn_off' }}
     target:
-      entity_id: input_boolean.kitchen_presentation
+      entity_id: switch.kitchen_presentation
 ```
 
-The trigger IDs are the views' paths (*Edit dashboard → view → Settings → URL*).
+The trigger IDs are the views' titles, as the select lists them.
 
 ### Offline alert
 
