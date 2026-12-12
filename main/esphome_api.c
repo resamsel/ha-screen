@@ -995,6 +995,9 @@ static void api_task(void *arg)
     }
 }
 
+#ifndef BSP_API_STACK
+#define BSP_API_STACK 8192
+#endif
 void esphome_api_start(void)
 {
     static bool started;
@@ -1009,5 +1012,5 @@ void esphome_api_start(void)
     s_noise = prov_api_key(s_psk);
     ESP_LOGI(TAG, "API %s", s_noise ? "encrypted (Noise)" : "plaintext (no key set)");
     mdns_announce();
-    xTaskCreate(api_task, "esphome_api", 8192, NULL, 4, NULL);
+    xTaskCreate(api_task, "esphome_api", BSP_API_STACK, NULL, 4, NULL);
 }
