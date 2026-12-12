@@ -12,6 +12,7 @@
 #define BSP_DRAW_DOUBLE  0              /* one draw buffer: the turning panel has its own (bsp_display.c) */
 #define BSP_BUTTON_GPIO  GPIO_NUM_9     /* BOOT, low when pressed */
 #define BSP_HAS_IMU      1              /* QMI8658 */
+#define BSP_HAS_BATTERY  1              /* AXP2101 fuel gauge (bsp_battery.c, issue #133) */
 #define BSP_IMU_TURN     3              /* its axes are a quarter turn off the panel's (bsp_qmi8658.c) */
 #define BSP_PANEL_GAP_X  0              /* the CO5300's offset is set by bsp_display_init itself */
 #define BSP_PANEL_GAP_Y  0
@@ -34,6 +35,7 @@
 /* I2C devices */
 #define BSP_ADDR_CST820   0x15          /* V2 touch */
 #define BSP_ADDR_FT3168   0x38          /* V1 touch (FT5x06 protocol) */
+#define BSP_ADDR_AXP2101  0x34          /* power management, battery fuel gauge */
 /* TCA9554 IO expander: the panel's and the touch controller's reset lines */
 #define BSP_EXP_LCD_RST   (1u << 4)
 #define BSP_EXP_TP_RST    (1u << 5)
