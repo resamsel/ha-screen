@@ -17,7 +17,9 @@
 #define BSP_PANEL_GAP_X  0              /* the CO5300's offset is set by bsp_display_init itself */
 #define BSP_PANEL_GAP_Y  0
 #define BSP_EVEN_AREAS   1              /* flushed areas start and end on even pixels (QSPI AMOLED) */
-#define BSP_HA_STACK     12288          /* the HA task (also rebuilds the UI; grid pages) */
+#define BSP_HA_STACK     8192           /* the HA task (also rebuilds the UI; grid pages): ~3.5 KB used */
+#define BSP_LVGL_STACK   6144           /* ~2.1 KB used; no PSRAM, every KB counts */
+#define BSP_API_STACK    6144           /* the ESPHome API task: ~4.1 KB used */
 #define BSP_BIG_BSS                     /* large static buffers: internal RAM (no PSRAM) */
 
 /* pins */

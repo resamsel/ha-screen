@@ -29,3 +29,5 @@ CONFIG_LV_USE_PERF_MONITOR=y
 CONFIG_MBEDTLS_CHACHA20_C=y
 CONFIG_MBEDTLS_POLY1305_C=y
 CONFIG_MBEDTLS_CHACHAPOLY_C=y
+# LVGL restarts the board on a failed assert (out of memory) instead of hanging
+CONFIG_LV_ASSERT_HANDLER_INCLUDE="lv_assert_restart.h"

@@ -225,6 +225,9 @@ static lv_obj_t *s_ha_icon[2];
 #ifndef BSP_HAS_BATTERY
 #define BSP_HAS_BATTERY 0
 #endif
+#ifndef BSP_LVGL_STACK
+#define BSP_LVGL_STACK (10 * 1024)
+#endif
 #if BSP_HAS_BATTERY
 #include "bsp_battery.h"
 #endif
@@ -5982,7 +5985,7 @@ static esp_err_t app_lvgl_init(void)
     /* Initialize LVGL */
     const lvgl_port_cfg_t lvgl_cfg = {
         .task_priority = 4,       /* LVGL task priority */
-        .task_stack = 1024 * 10,  /* LVGL task stack size */
+        .task_stack = BSP_LVGL_STACK,  /* LVGL task stack size */
         .task_affinity = -1,      /* LVGL task pinned to core (-1 is no affinity) */
         .task_max_sleep_ms = 500, /* Maximum sleep in LVGL task */
         .timer_period_ms = 5      /* LVGL timer tick period in ms */
